@@ -377,7 +377,11 @@ function startShell(user) {
     return layout;
   }
   async function ensureHomeDesktop() {
-    if (homeDesktopLoaded || !preferencesLoaded || !applicationDirectoryLoaded || !document.querySelector("#home-desktop-elements")) return;
+    if (!preferencesLoaded || !applicationDirectoryLoaded || !document.querySelector("#home-desktop-elements")) return;
+    if (homeDesktopLoaded) {
+      renderHomeDesktop();
+      return;
+    }
     homeDesktopLoaded = true;
     if (!Array.isArray(preferences.homeDesktop)) {
       const layout = createDefaultHomeDesktop(applicationDirectory);
