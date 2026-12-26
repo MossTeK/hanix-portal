@@ -74,7 +74,7 @@ function formatBytes(value) {
 }
 
 function startShell(user) {
-  app.innerHTML = `<aside class="sidebar"><div class="brand"><span>H</span><strong>HaNix</strong><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">⌂ <span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">▾</button></div><div id="home-app-list" hidden></div><button data-view="workspaces" title="Workspaces">▦ <span>Workspaces</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">◫ <span>Cluster status</span></button>${user.role === "administrator" ? '<button data-view="admin" title="Administration">⚙ <span>Administration</span></button>' : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">◯ <span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">↪ <span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
+  app.innerHTML = `<aside class="sidebar"><div class="brand"><span>H</span><strong>HaNix</strong><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">⌂ <span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">▾</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><button data-view="workspaces" title="Workspaces">▦ <span>Workspaces</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">◫ <span>Cluster status</span></button>${user.role === "administrator" ? '<button data-view="admin" title="Administration">⚙ <span>Administration</span></button>' : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">◯ <span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">↪ <span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
   const view = document.querySelector("#view");
   const apps = document.querySelector("#apps");
   const frameParking = document.querySelector("#frame-parking");
@@ -346,9 +346,6 @@ function startShell(user) {
     applicationDirectoryLoaded = true;
     const target = document.querySelector("#home-app-list");
     target.replaceChildren();
-    if (directory.length) {
-      const heading = document.createElement("p"); heading.className = "nav-label"; heading.textContent = "AUTHORIZED APPS"; target.append(heading);
-    }
     directory.forEach((item) => {
       const button = document.createElement("button");
       button.type = "button"; button.innerHTML = '<span aria-hidden="true">▣</span><span></span>';
