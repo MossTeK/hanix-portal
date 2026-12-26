@@ -137,8 +137,12 @@ test("persists user-owned workspaces and preferences through server restart", as
     const headers = { cookie, "content-type": "application/json" };
     const blockedFeed = await fetch(`${base}/api/widgets/rss?url=${encodeURIComponent("https://127.0.0.1/feed.xml")}`, { headers: { cookie } });
     expect(blockedFeed.status).toBe(400);
-    const preferences = await fetch(`${base}/api/preferences`, { method: "PUT", headers, body: JSON.stringify({ theme: "dark", homeLayout: "cards", unexpected: "ignored" }) });
-    expect(await preferences.json()).toEqual({ theme: "dark", homeLayout: "cards" });
+    const homeDesktop = [{ id: "home-clock", type: "widget", widgetType: "clock", x: 0, y: 0, w: 4, h: 3 }];
+    const preferences = await fetch(`${base}/api/preferences`, { method: "PUT", headers, body: JSON.stringify({ theme: "dark", homeLayout: "cards", homeDesktop, unexpected: "ignored" }) });
+    const savedHomeDesktop = [{ ...homeDesktop[0], config: {}, minimized: false, maximized: false }];
+    expect(await preferences.json()).toEqual({ theme: "dark", homeLayout: "cards", homeDesktop: savedHomeDesktop });
+    const invalidHomeDesktop = await fetch(`${base}/api/preferences`, { method: "PUT", headers, body: JSON.stringify({ theme: "dark", homeLayout: "cards", homeDesktop: [{ id: "bad-widget", type: "widget", widgetType: "raw-json", x: 0, y: 0, w: 4, h: 3 }] }) });
+    expect(invalidHomeDesktop.status).toBe(400);
     const groupResponse = await fetch(`${base}/api/workspaces/groups`, { method: "POST", headers, body: JSON.stringify({ name: "Dev" }) });
     expect(groupResponse.status).toBe(201);
     const group = await groupResponse.json();
@@ -169,7 +173,7 @@ test("persists user-owned workspaces and preferences through server restart", as
     await server.portalStore.close();
     server = await createServer();
     const restartedBase = `http://localhost:${server.port}`;
-    expect(await (await fetch(`${restartedBase}/api/preferences`, { headers: { cookie } })).json()).toEqual({ theme: "dark", homeLayout: "cards" });
+    expect(await (await fetch(`${restartedBase}/api/preferences`, { headers: { cookie } })).json()).toEqual({ theme: "dark", homeLayout: "cards", homeDesktop: savedHomeDesktop });
     const restored = await (await fetch(`${restartedBase}/api/workspaces`, { headers: { cookie } })).json();
     expect(restored.workspaces.find((item) => item.id === workspace.id).layout).toEqual(savedLayout);
     expect(restored.groups.find((item) => item.id === group.id).name).toBe("Dev");

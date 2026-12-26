@@ -85,6 +85,10 @@ function startShell(user) {
   let selectedWorkspace = null;
   let preferences = {};
   let applicationDirectory = [];
+  let preferencesLoaded = false;
+  let applicationDirectoryLoaded = false;
+  let homeDesktopLoaded = false;
+  let homePickerKind = "app";
   const collapsedFolders = new Set();
   const parkWorkspaceFrames = () => {
     document.querySelectorAll("#workspace-editor iframe[data-workspace-frame]").forEach((frame) => frameParking.append(frame));
@@ -101,13 +105,13 @@ function startShell(user) {
         : name === "admin"
           ? `<div class="page-heading"><p class="eyebrow">CONTROL</p><h1>Administration</h1></div><div class="card admin-card"><p class="eyebrow">USER ADMINISTRATION</p><h2>Create user</h2><form id="user-form"><label>Username<input name="username" required></label><label>Temporary password<input name="password" type="password" minlength="12" required></label><label>Role<select name="role"><option>viewer</option><option>operator</option><option>administrator</option></select></label><button>Create user</button></form><p class="eyebrow">APPLICATION DIRECTORY</p><h2>Register application</h2><form id="app-form"><label>Name<input name="name" required></label><label>Description<input name="description"></label><label>URL<input name="url" type="url" required></label><label>Source<select name="source"><option value="custom">Custom URL</option><option value="hanix-registry">HaNix registry</option><option value="kubernetes">Kubernetes endpoint</option></select></label><label>Mode<select name="mode"><option value="embedded">Embedded</option><option value="external">External link</option></select></label><label>Icon<input name="icon" value="grid"></label><label><input name="monitor" type="checkbox"> Monitor availability</label><button>Save application</button></form><h2>Access group</h2><form id="group-form"><label>Name<input name="name" required></label><label>Role<select name="role"><option>viewer</option><option>operator</option><option>administrator</option></select></label><button>Save group</button></form><p id="admin-feedback" class="muted" role="status"></p><h2>Users</h2><pre id="users">Loading…</pre><h2>Groups</h2><pre id="groups">Loading…</pre><h2>Applications</h2><pre id="admin-apps">Loading…</pre><h2>Audit log</h2><pre id="audit">Loading…</pre></div>`
           : name === "profile"
-            ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Home cards<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
+            ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
               ? `<div class="page-heading"><p class="eyebrow">PERSONAL DESKTOP</p><h1>Workspaces</h1><p class="muted">Arrange apps and tools into saved workspaces.</p></div><div id="workspace-controls" class="workspace-controls"></div><div id="workspace-editor"></div>`
-              : `<div class="page-heading"><p class="eyebrow">OVERVIEW</p><h1>Home</h1><p class="muted">Your apps and personal workspaces</p></div><div class="home-actions"><button id="new-workspace" data-workspace-action="new">New workspace</button><button id="new-workspace-folder" data-workspace-action="folder">New folder</button></div><div class="card"><p class="eyebrow">YOUR WORKSPACES</p><div id="home-workspaces" class="workspace-cards"><p class="muted">Loading workspaces…</p></div></div><div class="card"><p class="eyebrow">APPLICATIONS</p><div id="home-apps" class="app-grid"><p class="muted">Loading applications…</p></div></div>`;
+              : `<div class="page-heading home-heading"><div><p class="eyebrow">PERSONAL DESKTOP</p><h1>Home</h1><p class="muted">Your default desktop. Workspaces are available separately in the sidebar.</p></div><div class="home-actions"><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Recently opened</h2><div id="home-recent-apps" class="app-grid"></div></section><section class="home-desktop" aria-label="Home desktop"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Add to Home</button></div><p class="muted">Grafana requires an existing origin approved by an administrator.</p></form></dialog>`;
     if (name === "status") refresh();
     if (name === "admin") loadAdmin();
-    if (name === "home") { loadApps(); loadWorkspaces(); }
+    if (name === "home") loadApps();
     if (name === "workspaces") { loadApps(); loadWorkspaces(); }
     if (name === "profile") {
       document.querySelector("#profile-logout")?.addEventListener("click", () => document.querySelector("#logout").click());
@@ -116,12 +120,15 @@ function startShell(user) {
     }
   };
   const remember = (item) => {
-    const key = "hanix-recent-apps";
-    const entries = JSON.parse(localStorage.getItem(key) || "[]").filter(
-      (entry) => entry.id !== item.id,
+    const key = `hanix-recent-apps:${user.username}`;
+    let stored = [];
+    try { stored = JSON.parse(localStorage.getItem(key) || "[]"); } catch {}
+    const entries = (Array.isArray(stored) ? stored : []).filter(
+      (entry) => String(entry?.id) !== String(item.id),
     );
     entries.unshift(item);
-    localStorage.setItem(`${key}:${user.username}`, JSON.stringify(entries.slice(0, 5)));
+    localStorage.setItem(key, JSON.stringify(entries.slice(0, 5)));
+    renderRecentApps();
   };
   const openApp = (item) => {
     if (item.mode === "external")
@@ -336,6 +343,7 @@ function startShell(user) {
     if (!result.response.ok) return;
     const directory = result.body;
     applicationDirectory = directory;
+    applicationDirectoryLoaded = true;
     const target = document.querySelector("#home-app-list");
     target.replaceChildren();
     if (directory.length) {
@@ -349,29 +357,165 @@ function startShell(user) {
       button.addEventListener("click", () => openApp(item));
       target.append(button);
     });
-    const home = document.querySelector("#home-apps");
-    if (home) {
-      home.classList.toggle("compact-list", preferences.homeLayout === "list");
-      home.replaceChildren();
-      if (!directory.length) { const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = "No authorized applications are registered yet."; home.append(empty); }
-      directory.forEach((item) => {
-        const tile = document.createElement("button"); tile.className = "app-tile"; tile.type = "button";
-        const icon = document.createElement("span"); icon.className = "app-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = item.icon === "grid" ? "▦" : item.icon;
-        const name = document.createElement("strong"); name.textContent = item.name;
-        const description = document.createElement("small"); description.textContent = item.description || (item.mode === "embedded" ? "Open in workspace" : "Open application");
-        tile.append(icon, name, description); tile.addEventListener("click", () => openApp(item)); home.append(tile);
-      });
-      const recent = JSON.parse(localStorage.getItem(`hanix-recent-apps:${user.username}`) || "[]").filter((item) => directory.some((current) => current.id === item.id));
-      if (recent.length) {
-        const heading = document.createElement("p");
-        heading.className = "eyebrow recent-heading";
-        heading.textContent = "RECENTLY OPENED";
-        const list = document.createElement("div");
-        list.className = "app-grid recent-apps";
-        recent.forEach((item) => { const tile = document.createElement("button"); tile.className = "app-tile"; tile.innerHTML = `<strong></strong><small></small>`; tile.querySelector("strong").textContent = item.name; tile.querySelector("small").textContent = "Resume session"; tile.addEventListener("click", () => openApp(directory.find((current) => current.id === item.id))); list.append(tile); });
-        home.before(heading, list);
+    renderRecentApps();
+    if (preferencesLoaded) await ensureHomeDesktop();
+  }
+  function createDefaultHomeDesktop(directory) {
+    const layout = [
+      { id: "home-clock", type: "widget", widgetType: "clock", config: {}, x: 0, y: 0, w: 4, h: 2 },
+      { id: "home-notifications", type: "widget", widgetType: "notifications", config: {}, x: 4, y: 0, w: 8, h: 2 },
+    ];
+    directory.slice(0, 14).forEach((item, index) => layout.push({
+      id: `home-app-${item.id}`,
+      type: "app",
+      appId: Number(item.id),
+      x: (index % 3) * 4,
+      y: 3 + Math.floor(index / 3) * 3,
+      w: 4,
+      h: 2,
+    }));
+    return layout;
+  }
+  async function ensureHomeDesktop() {
+    if (homeDesktopLoaded || !preferencesLoaded || !applicationDirectoryLoaded || !document.querySelector("#home-desktop-elements")) return;
+    homeDesktopLoaded = true;
+    if (!Array.isArray(preferences.homeDesktop)) {
+      const layout = createDefaultHomeDesktop(applicationDirectory);
+      const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: layout }) });
+      if (result.response.ok) preferences = result.body;
+      else {
+        preferences.homeDesktop = layout;
+        const feedback = document.querySelector("#home-desktop-feedback");
+        if (feedback) feedback.textContent = result.body.error || "Home layout could not be saved yet.";
       }
     }
+    renderHomeDesktop();
+  }
+  async function saveHomeDesktop(layout) {
+    const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: layout }) });
+    const feedback = document.querySelector("#home-desktop-feedback");
+    if (!result.response.ok) {
+      if (feedback) feedback.textContent = result.body.error || "Home desktop could not be saved.";
+      return false;
+    }
+    preferences = result.body;
+    if (feedback) feedback.textContent = "Home desktop saved to your account.";
+    renderHomeDesktop();
+    return true;
+  }
+  function openHomePicker(kind) {
+    const dialog = document.querySelector("#home-element-picker");
+    const appChoice = document.querySelector("#home-app-choice");
+    const widgetChoice = document.querySelector("#home-widget-choice");
+    const urlChoice = document.querySelector("#home-widget-url-choice");
+    if (!dialog || !appChoice || !widgetChoice || !urlChoice) return;
+    homePickerKind = kind;
+    appChoice.hidden = kind !== "app";
+    widgetChoice.hidden = kind !== "widget";
+    const appSelect = appChoice.querySelector("select");
+    appSelect.replaceChildren(...applicationDirectory.map((item) => new Option(item.name, item.id)));
+    appSelect.required = kind === "app";
+    const widgetType = widgetChoice.querySelector("select");
+    widgetType.required = kind === "widget";
+    const needsUrl = kind === "widget" && ["rss", "calendar", "grafana"].includes(widgetType.value);
+    urlChoice.hidden = !needsUrl;
+    urlChoice.querySelector("input").required = needsUrl;
+    if (kind === "app" && !applicationDirectory.length) {
+      document.querySelector("#home-desktop-feedback").textContent = "There are no authorized apps to pin yet.";
+      return;
+    }
+    dialog.showModal();
+  }
+  function renderRecentApps() {
+    const target = document.querySelector("#home-recent-apps");
+    if (!target) return;
+    target.classList.toggle("compact-list", preferences.homeLayout === "list");
+    let recent = [];
+    try { recent = JSON.parse(localStorage.getItem(`hanix-recent-apps:${user.username}`) || "[]"); } catch {}
+    const entries = recent.filter((entry, index) => entry && applicationDirectory.some((item) => String(item.id) === String(entry.id)) && recent.findIndex((candidate) => String(candidate?.id) === String(entry.id)) === index).slice(0, 5);
+    target.replaceChildren();
+    if (!entries.length) {
+      const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = "Apps you open will appear here."; target.append(empty);
+      return;
+    }
+    entries.forEach((entry) => {
+      const item = applicationDirectory.find((app) => String(app.id) === String(entry.id));
+      const button = document.createElement("button"); button.type = "button"; button.className = "app-tile recent-app-tile";
+      const icon = document.createElement("span"); icon.className = "app-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = item.icon === "grid" ? "▦" : item.icon;
+      const name = document.createElement("strong"); name.textContent = item.name;
+      const caption = document.createElement("small"); caption.textContent = "Resume app";
+      button.append(icon, name, caption); button.addEventListener("click", () => openApp(item)); target.append(button);
+    });
+  }
+  function renderHomeDesktop() {
+    const target = document.querySelector("#home-desktop-elements");
+    if (!target) return;
+    const layout = Array.isArray(preferences.homeDesktop) ? preferences.homeDesktop : [];
+    target.replaceChildren();
+    if (!layout.length) {
+      const empty = document.createElement("p"); empty.className = "home-desktop-empty"; empty.textContent = "Your desktop is empty. Pin an app or add a widget to get started."; target.append(empty);
+      return;
+    }
+    layout.forEach((element, index) => {
+      const pane = document.createElement("article"); pane.className = "workspace-pane home-desktop-pane";
+      pane.style.gridColumn = `${element.x + 1} / span ${element.w}`;
+      pane.style.gridRow = `${element.y + 1} / span ${element.h}`;
+      const appItem = element.type === "app" ? applicationDirectory.find((item) => Number(item.id) === element.appId) : null;
+      const label = element.type === "app" ? appItem?.name ?? "App unavailable" : ({ clock: "Clock", notifications: "Service notifications", rss: "RSS", calendar: "Calendar", grafana: "Grafana panel" }[element.widgetType] ?? "Widget");
+      pane.classList.toggle("minimized", element.minimized === true);
+      pane.classList.toggle("maximized", element.maximized === true);
+      pane.innerHTML = `<header><strong></strong><div class="pane-tools"><button type="button" data-home-action="minimize" aria-label="Minimize or restore pane">_</button><button type="button" data-home-action="maximize" aria-label="Maximize or restore pane">□</button><button type="button" data-home-action="remove" aria-label="Remove from Home desktop">×</button></div></header><div class="pane-content"></div>`;
+      pane.querySelector("header strong").textContent = label;
+      pane.querySelectorAll("[data-home-action]").forEach((button) => {
+        button.dataset.index = String(index);
+        button.addEventListener("click", async () => {
+          const updated = [...(preferences.homeDesktop ?? [])];
+          if (button.dataset.homeAction === "remove") updated.splice(index, 1);
+          if (button.dataset.homeAction === "minimize") { updated[index].minimized = !updated[index].minimized; if (updated[index].minimized) updated[index].maximized = false; }
+          if (button.dataset.homeAction === "maximize") { updated[index].maximized = !updated[index].maximized; if (updated[index].maximized) updated[index].minimized = false; }
+          await saveHomeDesktop(updated);
+        });
+      });
+      if (element.maximized) { pane.style.gridColumn = "1 / -1"; pane.style.gridRow = "1 / span 4"; }
+      const content = pane.querySelector(".pane-content");
+      if (element.type === "app" && appItem) {
+        const shortcut = document.createElement("button"); shortcut.type = "button"; shortcut.className = "home-app-shortcut";
+        const icon = document.createElement("span"); icon.className = "app-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = appItem.icon === "grid" ? "▦" : appItem.icon;
+        const name = document.createElement("strong"); name.textContent = appItem.name;
+        const description = document.createElement("small"); description.textContent = appItem.description || (appItem.mode === "embedded" ? "Open inside HaNix Portal" : "Open application");
+        shortcut.append(icon, name, description); shortcut.addEventListener("click", () => openApp(appItem)); content.append(shortcut);
+      } else if (element.type === "app") {
+        const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "This app is no longer available to your account."; content.append(unavailable);
+      } else renderWidgetContent(element, content, applicationDirectory);
+      target.append(pane);
+    });
+  }
+  function renderWidgetContent(element, content, directory) {
+    if (element.widgetType === "clock") {
+      content.innerHTML = '<div class="clock-widget"><time data-widget-clock></time><span>Local time</span></div>';
+      const clock = content.querySelector("[data-widget-clock]");
+      if (clock) clock.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+      return;
+    }
+    if (element.widgetType === "notifications") {
+      const alerts = directory.filter((item) => item.registryManaged && item.health !== "healthy");
+      const heading = document.createElement("strong"); heading.textContent = "Service notifications";
+      const list = document.createElement("ul"); list.className = "notification-list";
+      if (!alerts.length) { const item = document.createElement("li"); item.textContent = "No reported HaNix app warnings."; list.append(item); }
+      for (const item of alerts) { const entry = document.createElement("li"); entry.textContent = `${item.name}: ${item.health || "unknown"}${item.nodeId ? ` on ${item.nodeId}` : ""}`; list.append(entry); }
+      content.append(heading, list);
+      return;
+    }
+    if (["rss", "calendar"].includes(element.widgetType)) {
+      const loading = document.createElement("p"); loading.className = "muted"; loading.textContent = `Loading ${element.widgetType}…`; content.append(loading);
+      loadRemoteWidget(element, content);
+      return;
+    }
+    if (element.widgetType === "grafana") {
+      const frame = document.createElement("iframe"); frame.src = element.config.url; frame.title = "Approved Grafana panel"; frame.loading = "lazy"; frame.referrerPolicy = "no-referrer"; frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups"); content.append(frame);
+      return;
+    }
+    const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = "This widget type is not supported."; content.append(empty);
   }
   const setCollapsed = (value) => {
     document.body.classList.toggle("collapsed", value);
@@ -432,6 +576,9 @@ function startShell(user) {
     document.querySelector("#profile-feedback").textContent = "Preference saved to your account.";
   });
   document.querySelector("#view").addEventListener("click", async (event) => {
+    const homeAdd = event.target.closest("[data-home-add]");
+    if (homeAdd) return openHomePicker(homeAdd.dataset.homeAdd);
+    if (event.target.closest("[data-home-cancel]")) return document.querySelector("#home-element-picker")?.close();
     const action = event.target.closest("[data-workspace-action]");
     if (!action) return;
     const kind = action.dataset.workspaceAction;
@@ -439,16 +586,51 @@ function startShell(user) {
     if (kind === "folder") await createWorkspaceFolder();
     if (kind === "open") { selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === action.dataset.id); render("workspaces"); }
   });
+  document.querySelector("#view").addEventListener("change", (event) => {
+    if (event.target.name !== "widgetType") return;
+    const needsUrl = ["rss", "calendar", "grafana"].includes(event.target.value);
+    const urlField = document.querySelector("#home-widget-url-choice");
+    urlField.hidden = !needsUrl;
+    urlField.querySelector("input").required = needsUrl;
+  });
+  document.querySelector("#view").addEventListener("submit", async (event) => {
+    if (event.target.id !== "home-element-form") return;
+    event.preventDefault();
+    const form = event.target;
+    const layout = [...(preferences.homeDesktop ?? [])];
+    let element;
+    if (homePickerKind === "app") {
+      const appId = Number(new FormData(form).get("appId"));
+      if (layout.some((item) => item.type === "app" && item.appId === appId)) {
+        document.querySelector("#home-desktop-feedback").textContent = "That app is already on your Home desktop.";
+        return;
+      }
+      element = { id: `home-app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId };
+    } else {
+      const data = new FormData(form);
+      const widgetType = String(data.get("widgetType"));
+      const config = ["rss", "calendar", "grafana"].includes(widgetType) ? { url: String(data.get("url")).trim() } : {};
+      element = { id: `home-widget-${crypto.randomUUID().slice(0, 8)}`, type: "widget", widgetType, config };
+    }
+    const index = layout.length;
+    element.x = (index % 3) * 4;
+    element.y = Math.floor(index / 3) * 3;
+    element.w = 4;
+    element.h = 3;
+    if (await saveHomeDesktop([...layout, element])) document.querySelector("#home-element-picker").close();
+  });
   setCollapsed(localStorage.getItem("hanix-sidebar-collapsed") === "true");
-  request("/api/preferences").then((result) => {
+  request("/api/preferences").then(async (result) => {
     preferences = result.response.ok ? result.body : {};
+    preferencesLoaded = true;
     setTheme(preferences.theme === "light");
-    const home = document.querySelector("#home-apps");
-    if (home) home.classList.toggle("compact-list", preferences.homeLayout === "list");
+    renderRecentApps();
     const layout = document.querySelector("#home-layout");
     if (layout) layout.value = preferences.homeLayout || "cards";
+    if (applicationDirectoryLoaded) await ensureHomeDesktop();
   });
   render("home");
+  loadWorkspaces();
 
   async function loadWorkspaces() {
     const sequence = ++workspaceLoadSequence;
@@ -616,23 +798,7 @@ function startShell(user) {
       pane.innerHTML = `<header><strong></strong><div class="pane-tools"><button data-action="up" aria-label="Move earlier">↑</button><button data-action="down" aria-label="Move later">↓</button><button data-action="smaller" aria-label="Make smaller">−</button><button data-action="larger" aria-label="Make larger">+</button><button data-action="minimize" aria-label="Minimize pane">_</button><button data-action="maximize" aria-label="Maximize pane">□</button><button data-action="remove" aria-label="Remove pane">×</button></div></header><div class="pane-content"></div>`;
       pane.querySelector("header strong").textContent = label;
       const content = pane.querySelector(".pane-content");
-      if (element.type === "widget" && element.widgetType === "clock") content.innerHTML = '<div class="clock-widget"><time data-widget-clock></time><span>Local time</span></div>';
-      else if (element.type === "widget" && element.widgetType === "notifications") {
-        const alerts = directory.filter((item) => item.registryManaged && item.health !== "healthy");
-        const heading = document.createElement("strong"); heading.textContent = "Service notifications";
-        const list = document.createElement("ul"); list.className = "notification-list";
-        if (!alerts.length) { const item = document.createElement("li"); item.textContent = "No reported HaNix app warnings."; list.append(item); }
-        for (const item of alerts) { const entry = document.createElement("li"); entry.textContent = `${item.name}: ${item.health || "unknown"}${item.nodeId ? ` on ${item.nodeId}` : ""}`; list.append(entry); }
-        content.append(heading, list);
-      }
-      else if (element.type === "widget" && ["rss", "calendar"].includes(element.widgetType)) {
-        const loading = document.createElement("p"); loading.className = "muted"; loading.textContent = `Loading ${element.widgetType}…`; content.append(loading);
-        loadRemoteWidget(element, content);
-      }
-      else if (element.type === "widget" && element.widgetType === "grafana") {
-        const frame = document.createElement("iframe"); frame.src = element.config.url; frame.title = "Approved Grafana panel"; frame.loading = "lazy"; frame.referrerPolicy = "no-referrer"; frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups"); content.append(frame);
-      }
-      else if (element.type === "widget") content.innerHTML = `<div class="widget-empty"><strong></strong><p></p></div>`, content.querySelector("strong").textContent = label, content.querySelector("p").textContent = "This widget type is not supported.";
+      if (element.type === "widget") renderWidgetContent(element, content, directory);
       else {
         const appItem = directory.find((item) => Number(item.id) === element.appId);
         if (appItem?.mode === "embedded") {

@@ -379,7 +379,20 @@ export class PortalStore {
 
   /** Validate and persist bounded per-user preferences. */
   async savePreferences(userId, preferences) {
+    if (!preferences || typeof preferences !== "object" || Array.isArray(preferences)) throw new Error("preferences must be an object");
+    const current = await this.preferences(userId);
     const clean = { theme: preferences.theme === "light" ? "light" : "dark", homeLayout: preferences.homeLayout === "list" ? "list" : "cards" };
+    const homeDesktop = preferences.homeDesktop === undefined ? current.homeDesktop : validateLayout(preferences.homeDesktop);
+    if (Array.isArray(homeDesktop)) {
+      const [user] = await this.database`SELECT id, username, role FROM users WHERE id = ${userId}`;
+      if (!user) throw new Error("user not found");
+      const appIds = new Set(homeDesktop.filter((element) => element.type === "app").map((element) => element.appId));
+      if (appIds.size) {
+        const allowed = new Set((await this.apps(user)).map((app) => Number(app.id)));
+        if ([...appIds].some((id) => !allowed.has(id))) throw new Error("home desktop includes an unavailable application");
+      }
+      clean.homeDesktop = homeDesktop;
+    }
     await this.database`INSERT INTO user_preferences (user_id, preferences) VALUES (${userId}, ${this.database.json(clean)}) ON CONFLICT (user_id) DO UPDATE SET preferences = EXCLUDED.preferences, updated_at = now()`;
     return clean;
   }
