@@ -7,7 +7,7 @@ in {
     tokenFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = "/run/secrets/hanix-portal-token"; };
     host = lib.mkOption { type = lib.types.str; default = "0.0.0.0"; };
     endpoints = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; description = "Deprecated compatibility option; listener addresses are owned by the node firewall and HaNix route contract."; };
-    legacyDatabasePath = lib.mkOption { type = lib.types.str; default = defaultLegacyDatabasePath; description = "Read-only SQLite source retained for compatibility with the one-time migration."; };
+    legacyDatabasePath = lib.mkOption { type = lib.types.nullOr lib.types.str; default = defaultLegacyDatabasePath; description = "Optional read-only SQLite source retained for compatibility with the one-time migration."; };
     databaseHost = lib.mkOption { type = lib.types.str; default = "127.0.0.1"; };
     databaseName = lib.mkOption { type = lib.types.str; default = defaultDatabaseName; };
     databaseUser = lib.mkOption { type = lib.types.str; default = "hanix_portal"; };
@@ -28,7 +28,7 @@ in {
       description = "HaNix Portal (${appName})";
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
-      unitConfig.RequiresMountsFor = [ settings.legacyDatabasePath ];
+      unitConfig.RequiresMountsFor = lib.optionals (settings.legacyDatabasePath != null) [ settings.legacyDatabasePath ];
       serviceConfig = {
         ExecStart = "${settings.package}/bin/hanix-portal";
         Environment = [
@@ -54,7 +54,7 @@ in {
         PrivateDevices = true;
         CapabilityBoundingSet = "";
         RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
-        ReadOnlyPaths = [ (builtins.dirOf settings.legacyDatabasePath) ];
+        ReadOnlyPaths = lib.optionals (settings.legacyDatabasePath != null) [ (builtins.dirOf settings.legacyDatabasePath) ];
         LoadCredential = lib.optionals (settings.oidcSecretFile != null) [ "hanix-oidc:${settings.oidcSecretFile}" ]
           ++ lib.optionals (settings.bootstrapPasswordFile != null) [ "hanix-bootstrap-password:${settings.bootstrapPasswordFile}" ]
           ++ lib.optionals (settings.databasePasswordFile != null) [ "hanix-portal-db-password:${settings.databasePasswordFile}" ];
