@@ -182,6 +182,50 @@ const migrations: { version: string; name: string; statements: string[] }[] = [
       "CREATE UNIQUE INDEX IF NOT EXISTS portal_application_grants_role_idx ON portal_application_grants (application_id, role_id, capability) WHERE role_id IS NOT NULL",
     ],
   },
+  {
+    version: "0008",
+    name: "verified external identities",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS portal_external_identities (
+        id bigserial PRIMARY KEY,
+        issuer text NOT NULL CHECK (length(issuer) BETWEEN 8 AND 512),
+        subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 512),
+        user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        preferred_username text NOT NULL DEFAULT '' CHECK (length(preferred_username) <= 128),
+        display_name text NOT NULL DEFAULT '' CHECK (length(display_name) <= 128),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (issuer, subject),
+        UNIQUE (issuer, user_id)
+      )`,
+      "CREATE INDEX IF NOT EXISTS portal_external_identities_user_idx ON portal_external_identities (user_id)",
+      "ALTER TABLE portal_auth_sessions ADD COLUMN IF NOT EXISTS external_identity_id bigint REFERENCES portal_external_identities(id) ON DELETE CASCADE",
+      "CREATE INDEX IF NOT EXISTS portal_auth_sessions_identity_idx ON portal_auth_sessions (external_identity_id)",
+    ],
+  },
+  {
+    version: "0009",
+    name: "scoped external group mappings",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS portal_external_group_mappings (
+        id bigserial PRIMARY KEY,
+        issuer text NOT NULL CHECK (length(issuer) BETWEEN 8 AND 512),
+        external_group text NOT NULL CHECK (length(external_group) BETWEEN 1 AND 128),
+        group_id bigint NOT NULL REFERENCES portal_groups(id) ON DELETE CASCADE,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (issuer, external_group),
+        UNIQUE (issuer, group_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS portal_external_group_memberships (
+        identity_id bigint NOT NULL REFERENCES portal_external_identities(id) ON DELETE CASCADE,
+        group_id bigint NOT NULL REFERENCES portal_groups(id) ON DELETE CASCADE,
+        external_group text NOT NULL CHECK (length(external_group) BETWEEN 1 AND 128),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (identity_id, group_id)
+      )`,
+      "CREATE INDEX IF NOT EXISTS portal_external_group_memberships_group_idx ON portal_external_group_memberships (group_id)",
+    ],
+  },
 ];
 
 export async function connectPortalDatabase(options: DatabaseOptions): Promise<PortalDatabase> {

@@ -2,8 +2,19 @@ import { createPortalApp } from "./app";
 import { readRuntimeConfig } from "./config";
 import { connectPortalDatabase, type PortalDatabase } from "./db/database";
 import { bootstrapAdministrator } from "./auth";
+import { PortalOidcClient } from "./oidc";
 
 const config = readRuntimeConfig(process.env);
+let oidc: PortalOidcClient | undefined;
+if (config.oidc) {
+  try {
+    const clientSecret = (await Bun.file(config.oidc.clientSecretFile).text()).trim();
+    oidc = await PortalOidcClient.discover({ ...config.oidc, clientSecret });
+    console.info("Portal Authentik OIDC provider discovery succeeded.");
+  } catch {
+    console.error("Portal Authentik OIDC is unavailable; local sign-in remains enabled.");
+  }
+}
 let database: PortalDatabase | undefined;
 if (config.mode === "production") {
   if (!config.database.passwordFile) throw new Error("Portal PostgreSQL credential is unavailable.");
@@ -28,6 +39,7 @@ const app = createPortalApp({
   serveClient: config.mode === "production",
   webRoot: config.webRoot,
   database,
+  oidc,
 });
 
 if (database) app.onStop(() => database?.close());

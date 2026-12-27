@@ -6,7 +6,8 @@ interface Group { id: string; slug: string; name: string; description: string; m
 interface Role { id: string; key: string; name: string; isSystem: boolean; permissions: { key: string; resourceId: string | null }[] }
 interface Permission { key: string; resourceType: string; action: string; description: string }
 interface Grant { type: "user" | "group" | "role"; id: string; capability: "access" | "lifecycle" }
-interface ApiResult { detail?: string; users?: User[]; groups?: Group[]; group?: Group; roles?: Role[]; role?: { id: string }; permissions?: Permission[]; grants?: { principal: { type: Grant["type"]; id: string; name: string }; capability: Grant["capability"] }[] }
+interface ExternalGroupMapping { id: string; externalGroup: string; groupId: string; groupSlug: string; groupName: string }
+interface ApiResult { detail?: string; users?: User[]; groups?: Group[]; group?: Group; roles?: Role[]; role?: { id: string }; permissions?: Permission[]; grants?: { principal: { type: Grant["type"]; id: string; name: string }; capability: Grant["capability"] }[]; issuer?: string | null; mappings?: ExternalGroupMapping[] }
 
 async function api(path: string, init?: RequestInit): Promise<ApiResult> {
   const response = await fetch(path, { ...init, credentials: "same-origin", headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...init?.headers } });
@@ -39,7 +40,7 @@ function GroupsPanel() {
   useEffect(() => { void load(); }, []);
   const group = groups.find((item) => item.id === selected);
   async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const form = new FormData(event.currentTarget); setBusy(true); setError(""); setNotice("");
+    event.preventDefault(); const formElement = event.currentTarget; const form = new FormData(formElement); setBusy(true); setError(""); setNotice("");
     try { const result = await api("/api/admin/groups", { method: "POST", body: JSON.stringify({ name: form.get("name"), description: form.get("description") }) }); setNotice("Group created."); await load(); if (result.group) setSelected(result.group.id); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Could not create the group."); }
     finally { setBusy(false); }
@@ -153,9 +154,48 @@ function ApplicationsPanel() {
   </section>;
 }
 
-const pages = ["Groups", "Roles & permissions", "Application access"];
+function IdentityProviderPanel() {
+  const [issuer, setIssuer] = useState<string | null>(null);
+  const [mappings, setMappings] = useState<ExternalGroupMapping[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
+  async function load() {
+    setError("");
+    try {
+      const [mappingData, groupData] = await Promise.all([api("/api/admin/identity/group-mappings"), api("/api/admin/groups")]);
+      setIssuer(mappingData.issuer ?? null); setMappings(mappingData.mappings ?? []); setGroups(groupData.groups ?? []);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not load identity provider settings."); }
+  }
+  useEffect(() => { void load(); }, []);
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const formElement = event.currentTarget; const form = new FormData(formElement); setBusy(true); setError(""); setNotice("");
+    try {
+      await api("/api/admin/identity/group-mappings", { method: "POST", body: JSON.stringify({ externalGroup: form.get("externalGroup"), groupId: form.get("groupId") }) });
+      setNotice("Exact group mapping saved. It applies at the next successful Authentik sign in."); formElement.reset(); await load();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not save the group mapping."); }
+    finally { setBusy(false); }
+  }
+  async function remove(mapping: ExternalGroupMapping) {
+    setBusy(true); setError(""); setNotice("");
+    try { await api(`/api/admin/identity/group-mappings/${mapping.id}`, { method: "DELETE" }); setNotice("Mapping and its synchronized memberships were removed."); await load(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Could not remove the mapping."); }
+    finally { setBusy(false); }
+  }
+  return <section className="governance-panel" aria-labelledby="identity-provider-heading">
+    <header className="identity-users-heading"><div><p className="eyebrow">FEDERATED IDENTITY</p><h3 id="identity-provider-heading">Authentik provider</h3><p className="muted-copy">Local sign in remains independent. Authentik groups receive only the Portal group roles configured below.</p></div></header>
+    <Message error={error} notice={notice} />
+    {issuer ? <><div className="provider-summary"><span className="user-state is-enabled">OIDC enabled</span><code>{issuer}</code></div>
+      <p className="muted-copy">Mappings match verified group claim values exactly. External memberships sync on sign in; removing a mapping removes only memberships managed by Authentik.</p>
+      <form className="governance-create" onSubmit={(event) => void create(event)}><label>Exact Authentik group claim<input name="externalGroup" minLength={1} maxLength={128} autoComplete="off" required /></label><label>Portal group<select name="groupId" required defaultValue=""><option value="" disabled>Select a Portal group</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label><Button intent="primary" type="submit" disabled={busy || groups.length === 0}>{busy ? "Saving…" : "Add mapping"}</Button></form>
+      <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th scope="col">Authentik group</th><th scope="col">Portal group and roles</th><th scope="col">Actions</th></tr></thead><tbody>{mappings.map((mapping) => <tr key={mapping.id}><th scope="row">{mapping.externalGroup}</th><td>{mapping.groupName} <span className="muted-copy">{mapping.groupSlug}</span></td><td><Button intent="quiet" size="sm" disabled={busy} onClick={() => void remove(mapping)}>Remove</Button></td></tr>)}</tbody></table></div>
+      {!mappings.length && <p className="admin-empty">No external groups are mapped. Authentik accounts receive only their local direct roles.</p>}
+    </> : <div className="provider-summary"><span className="user-state">OIDC disabled</span><p className="muted-copy">Only local Portal sign in is configured for this installation.</p></div>}
+  </section>;
+}
+
+const pages = ["Groups", "Roles & permissions", "Application access", "Identity provider"];
 
 export function AdminGovernancePanel() {
   const [page, setPage] = useState(pages[0]!);
-  return <div className="admin-governance"><nav className="governance-tabs" aria-label="Identity and access views">{pages.map((item) => <button key={item} type="button" aria-current={page === item ? "page" : undefined} className={`governance-tab${page === item ? " is-active" : ""}`} onClick={() => setPage(item)}>{item}</button>)}</nav>{page === "Groups" ? <GroupsPanel /> : page === "Roles & permissions" ? <RolesPanel /> : <ApplicationsPanel />}</div>;
+  return <div className="admin-governance"><nav className="governance-tabs" aria-label="Identity and access views">{pages.map((item) => <button key={item} type="button" aria-current={page === item ? "page" : undefined} className={`governance-tab${page === item ? " is-active" : ""}`} onClick={() => setPage(item)}>{item}</button>)}</nav>{page === "Groups" ? <GroupsPanel /> : page === "Roles & permissions" ? <RolesPanel /> : page === "Application access" ? <ApplicationsPanel /> : <IdentityProviderPanel />}</div>;
 }

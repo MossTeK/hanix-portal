@@ -26,6 +26,7 @@ export function App() {
   const [detail, setDetail] = useState("Sign in to load your Portal session.");
   const [mustChange, setMustChange] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [oidcEnabled, setOidcEnabled] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetComplete, setResetComplete] = useState(false);
@@ -103,15 +104,24 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = localStorage.getItem("hanix-portal-theme") === "light" ? "light" : "dark";
-    if (!import.meta.env.DEV) void load();
+    if (!import.meta.env.DEV) {
+      const authResult = new URLSearchParams(window.location.search).get("auth");
+      if (authResult === "failed") setAuthError("Authentik sign-in could not be completed. Use local sign-in or contact an administrator.");
+      if (authResult) window.history.replaceState(null, "", window.location.pathname);
+      void fetch("/api/auth/options", { credentials: "same-origin" })
+        .then((response) => response.ok ? response.json() as Promise<{ oidcEnabled?: boolean }> : null)
+        .then((options) => setOidcEnabled(Boolean(options?.oidcEnabled)))
+        .catch(() => setOidcEnabled(false));
+      void load();
+    }
   }, []);
 
-  if (state === "denied" && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} mode={resetting ? "reset-password" : "login"} resetComplete={resetComplete} onReset={() => { setAuthError(""); setResetting(true); }} onBackToLogin={() => { setAuthError(""); setResetting(false); }} onSubmit={(event) => void submitAuth(event, resetting ? "reset-password" : "login")} />;
-  if (mustChange && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} mode="change-password" username={data.session.username} onSubmit={(event) => void submitAuth(event, "change-password")} />;
+  if (state === "denied" && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} oidcEnabled={oidcEnabled} mode={resetting ? "reset-password" : "login"} resetComplete={resetComplete} onReset={() => { setAuthError(""); setResetting(true); }} onBackToLogin={() => { setAuthError(""); setResetting(false); }} onSubmit={(event) => void submitAuth(event, resetting ? "reset-password" : "login")} />;
+  if (mustChange && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} oidcEnabled={false} mode="change-password" username={data.session.username} onSubmit={(event) => void submitAuth(event, "change-password")} />;
   return <PortalShell session={data.session} applications={data.applications} workspaces={data.workspaces} apiState={{ kind: state, detail }} onRetry={() => void load()} onSignOut={() => void signOut()} />;
 }
 
-function AuthPage({ mode, username, error, busy, resetComplete = false, onReset, onBackToLogin, onSubmit }: { mode: "login" | "change-password" | "reset-password"; username?: string; error: string; busy: boolean; resetComplete?: boolean; onReset?: () => void; onBackToLogin?: () => void; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
+function AuthPage({ mode, username, error, busy, oidcEnabled, resetComplete = false, onReset, onBackToLogin, onSubmit }: { mode: "login" | "change-password" | "reset-password"; username?: string; error: string; busy: boolean; oidcEnabled: boolean; resetComplete?: boolean; onReset?: () => void; onBackToLogin?: () => void; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
   const changing = mode === "change-password";
   const resettingPassword = mode === "reset-password";
   return <main className="auth-page"><form className="auth-card" onSubmit={onSubmit}>
@@ -134,6 +144,7 @@ function AuthPage({ mode, username, error, busy, resetComplete = false, onReset,
     </>}
     {error && <p className="auth-error" role="alert">{error}</p>}
     <button className="auth-submit" type="submit" disabled={busy}>{busy ? "Please wait…" : changing ? "Update password" : resettingPassword ? "Reset password" : "Sign in"}</button>
+    {!changing && !resettingPassword && oidcEnabled && <><div className="auth-divider" aria-hidden="true"><span>OR</span></div><a className="auth-sso-link" href="/api/auth/oidc/start">Sign in with Authentik</a></>}
     {resettingPassword ? <button className="auth-reset-link" type="button" onClick={onBackToLogin}>Back to sign in</button> : !changing && <button className="auth-reset-link" type="button" onClick={onReset}>Use a password reset token</button>}
   </form></main>;
 }

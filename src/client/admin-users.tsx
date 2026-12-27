@@ -4,6 +4,8 @@ import { Button } from "./button";
 interface LocalUser {
   id: string;
   username: string;
+  displayName: string;
+  identityUsername: string | null;
   role: string;
   roles: string[];
   enabled: boolean;
@@ -11,6 +13,8 @@ interface LocalUser {
   isGlobalAdmin: boolean;
   createdAt: string;
   lastLoginAt: string | null;
+  authSource: "local" | "authentik";
+  identityIssuers: string[];
 }
 
 interface UserSession {
@@ -19,10 +23,13 @@ interface UserSession {
   expiresAt: string;
   revokedAt: string | null;
   current: boolean;
+  authSource: "local" | "authentik";
 }
 
+interface EffectiveGrant { permission: string; resourceId: string | null; role: { key: string; name: string }; source: { type: "user" | "group" | "authentik-group"; slug?: string; name?: string } }
+
 interface PortalRole { key: string; name: string; isSystem: boolean }
-interface ApiResult<T> { detail?: string; users?: LocalUser[]; user?: LocalUser; sessions?: UserSession[]; token?: string; roles?: PortalRole[]; expiresInSeconds?: number }
+interface ApiResult<T> { detail?: string; users?: LocalUser[]; user?: LocalUser; sessions?: UserSession[]; grants?: T; token?: string; roles?: PortalRole[]; expiresInSeconds?: number }
 
 async function api<T>(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, credentials: "same-origin", headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...init?.headers } });
@@ -49,6 +56,7 @@ function trapModalKeys(event: KeyboardEvent<HTMLElement>, close: () => void) {
 export function AdminUsersPanel() {
   const [users, setUsers] = useState<LocalUser[]>([]);
   const [sessions, setSessions] = useState<{ user: LocalUser; values: UserSession[] } | null>(null);
+  const [effective, setEffective] = useState<{ user: LocalUser; grants: EffectiveGrant[] } | null>(null);
   const [roleEditing, setRoleEditing] = useState<LocalUser | null>(null);
   const [roles, setRoles] = useState<PortalRole[]>([]);
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
@@ -102,6 +110,13 @@ export function AdminUsersPanel() {
     finally { setBusy(false); }
   }
 
+  async function openEffective(user: LocalUser) {
+    setBusy(true); setError("");
+    try { setEffective({ user, grants: (await api<EffectiveGrant[]>(`/api/admin/users/${user.id}/effective-permissions`)).grants ?? [] }); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Could not load effective permissions."); }
+    finally { setBusy(false); }
+  }
+
   async function revokeSession(session: UserSession) {
     if (!sessions) return;
     setBusy(true); setError("");
@@ -136,15 +151,16 @@ export function AdminUsersPanel() {
 
   return <section className="identity-users" aria-labelledby="local-users-title">
     <header className="identity-users-heading">
-      <div><p className="eyebrow">IDENTITY & ACCESS</p><h3 id="local-users-title">Local users</h3><p className="muted-copy">Manage Portal accounts, initial passwords, access state and active sessions.</p></div>
+      <div><p className="eyebrow">IDENTITY & ACCESS</p><h3 id="local-users-title">Portal accounts</h3><p className="muted-copy">Review local and Authentik identities, effective roles and active sessions.</p></div>
       <Button intent="primary" onClick={() => { setError(""); setCreating(true); }}>Add user</Button>
     </header>
     {error && <p className="admin-message is-error" role="alert">{error}</p>}
     {notice && <p className="admin-message" role="status">{notice}</p>}
     <div className="admin-table-wrap"><table className="admin-table">
-      <thead><tr><th scope="col">Username</th><th scope="col">Role</th><th scope="col">State</th><th scope="col">Last sign in</th><th scope="col">Actions</th></tr></thead>
+      <thead><tr><th scope="col">Username</th><th scope="col">Sign in</th><th scope="col">Effective roles</th><th scope="col">State</th><th scope="col">Last sign in</th><th scope="col">Actions</th></tr></thead>
       <tbody>{users.map((user) => <tr key={user.id}>
-        <th scope="row">{user.username}{user.isGlobalAdmin && <span className="user-badge">Global Administrator</span>}{user.mustChange && <span className="user-badge">Password setup required</span>}</th>
+        <th scope="row"><strong>{user.displayName || user.username}</strong><small className="identity-issuer">{user.authSource === "authentik" ? `${user.identityUsername || "Authentik identity"} · federated` : user.username}</small>{user.isGlobalAdmin && <span className="user-badge">Global Administrator</span>}{user.mustChange && <span className="user-badge">Password setup required</span>}</th>
+        <td><span className={`user-state${user.authSource === "authentik" ? " is-enabled" : ""}`}>{user.authSource === "authentik" ? "Authentik" : "Local"}</span>{user.identityIssuers.map((issuer) => <small className="identity-issuer" key={issuer}>{issuer}</small>)}</td>
         <td>{user.isGlobalAdmin ? "Administrator" : (user.roles?.length ? user.roles.join(", ") : "No roles")}</td>
         <td><span className={`user-state${user.enabled ? " is-enabled" : ""}`}>{user.enabled ? "Enabled" : "Disabled"}</span></td>
         <td>{dateLabel(user.lastLoginAt)}</td>
@@ -153,6 +169,7 @@ export function AdminUsersPanel() {
           {!user.isGlobalAdmin && <Button intent="quiet" size="sm" onClick={() => { setError(""); setSelectedRoles(user.roles ?? []); setRoleEditing(user); }}>Roles</Button>}
           <Button intent="quiet" size="sm" disabled={busy} onClick={() => void issueReset(user)}>Reset password</Button>
           <Button intent="quiet" size="sm" disabled={busy} onClick={() => void openSessions(user)}>Sessions</Button>
+          <Button intent="quiet" size="sm" disabled={busy} onClick={() => void openEffective(user)}>Effective access</Button>
         </div></td>
       </tr>)}</tbody>
     </table></div>
@@ -186,13 +203,21 @@ export function AdminUsersPanel() {
     </section></div>}
 
     {sessions && <div className="admin-dialog-scrim"><section className="admin-dialog" role="dialog" aria-modal="true" aria-labelledby="sessions-title" tabIndex={-1} onKeyDown={(event) => trapModalKeys(event, () => setSessions(null))}>
-      <h3 id="sessions-title">Sessions · {sessions.user.username}</h3>
+      <h3 id="sessions-title">Sessions · {sessions.user.displayName || sessions.user.username}</h3>
       <ul className="session-list">{sessions.values.map((session) => <li key={session.id}>
-        <div><strong>{session.current ? "Current administrator session" : `Session ${session.id}`}</strong><span>{session.revokedAt ? `Revoked ${dateLabel(session.revokedAt)}` : `Expires ${dateLabel(session.expiresAt)}`}</span></div>
+        <div><strong>{session.current ? "Current administrator session" : `Session ${session.id}`} · {session.authSource === "authentik" ? "Authentik" : "Local"}</strong><span>{session.revokedAt ? `Revoked ${dateLabel(session.revokedAt)}` : `Expires ${dateLabel(session.expiresAt)}`}</span></div>
         {!session.revokedAt && <Button intent="quiet" size="sm" disabled={busy} onClick={() => void revokeSession(session)}>Revoke</Button>}
       </li>)}</ul>
       {sessions.values.length === 0 && <p className="muted-copy">No recorded sessions.</p>}
       <div className="admin-dialog-actions"><Button intent="quiet" onClick={() => setSessions(null)}>Close</Button></div>
+    </section></div>}
+
+    {effective && <div className="admin-dialog-scrim"><section className="admin-dialog effective-access-dialog" role="dialog" aria-modal="true" aria-labelledby="effective-access-title" tabIndex={-1} onKeyDown={(event) => trapModalKeys(event, () => setEffective(null))}>
+      <h3 id="effective-access-title">Effective access · {effective.user.displayName || effective.user.username}</h3>
+      <p className="muted-copy">Current permissions are computed from direct roles and local or synchronized Authentik groups.</p>
+      <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th scope="col">Permission</th><th scope="col">Role</th><th scope="col">Source</th></tr></thead><tbody>{effective.grants.map((grant, index) => <tr key={`${grant.permission}:${grant.resourceId}:${grant.role.key}:${grant.source.type}:${index}`}><th scope="row">{grant.permission}{grant.resourceId && <span className="muted-copy">Resource: {grant.resourceId}</span>}</th><td>{grant.role.name}</td><td>{grant.source.type === "user" ? "Direct user role" : `${grant.source.type === "authentik-group" ? "Authentik group" : "Local group"} · ${grant.source.name ?? grant.source.slug}`}</td></tr>)}</tbody></table></div>
+      {!effective.grants.length && <p className="muted-copy">No role-based permissions are currently assigned.</p>}
+      <div className="admin-dialog-actions"><Button intent="quiet" onClick={() => setEffective(null)}>Close</Button></div>
     </section></div>}
 
     {resetToken && <div className="admin-dialog-scrim"><section className="admin-dialog" role="dialog" aria-modal="true" aria-labelledby="reset-token-title" tabIndex={-1} onKeyDown={(event) => trapModalKeys(event, () => setResetToken(null))}>

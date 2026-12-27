@@ -15,7 +15,10 @@ in {
     grafanaOrigins = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
     user = lib.mkOption { type = lib.types.str; default = "hanix-portal"; };
     group = lib.mkOption { type = lib.types.str; default = "hanix-portal"; };
-    oidcSecretFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = "/run/secrets/hanix-portal-oidc-client-secret"; };
+    oidcIssuer = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    oidcClientId = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    oidcRedirectUri = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    oidcSecretFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; };
     publicOrigin = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     bootstrap = lib.mkOption { type = lib.types.bool; default = false; };
     bootstrapPasswordFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; };
@@ -40,7 +43,10 @@ in {
           "HANIX_PORTAL_DATABASE_USER=${settings.databaseUser}"
           "HANIX_PORTAL_GRAFANA_ORIGINS=${lib.concatStringsSep "," settings.grafanaOrigins}"
           "HANIX_PORTAL_BOOTSTRAP=${if settings.bootstrap then "true" else "false"}"
-        ] ++ lib.optional (settings.publicOrigin != null) "HANIX_PORTAL_PUBLIC_ORIGIN=${settings.publicOrigin}";
+        ] ++ lib.optional (settings.publicOrigin != null) "HANIX_PORTAL_PUBLIC_ORIGIN=${settings.publicOrigin}"
+          ++ lib.optional (settings.oidcIssuer != null) "HANIX_PORTAL_OIDC_ISSUER=${settings.oidcIssuer}"
+          ++ lib.optional (settings.oidcClientId != null) "HANIX_PORTAL_OIDC_CLIENT_ID=${settings.oidcClientId}"
+          ++ lib.optional (settings.oidcRedirectUri != null) "HANIX_PORTAL_OIDC_REDIRECT_URI=${settings.oidcRedirectUri}";
         User = settings.user;
         Group = settings.group;
         Restart = "on-failure";
@@ -66,6 +72,7 @@ in {
       { assertion = !settings.enabled || settings.tokenFile != null; message = "enabled ${appName} requires its token file"; }
       { assertion = !settings.bootstrap || settings.bootstrapPasswordFile != null; message = "${appName} bootstrap requires a protected password file"; }
       { assertion = !settings.enabled || settings.databasePasswordFile != null; message = "enabled ${appName} requires a PostgreSQL password credential"; }
+      { assertion = !settings.enabled || (builtins.all (value: value == null) [ settings.oidcIssuer settings.oidcClientId settings.oidcRedirectUri settings.oidcSecretFile ] || builtins.all (value: value != null) [ settings.oidcIssuer settings.oidcClientId settings.oidcRedirectUri settings.oidcSecretFile ]); message = "${appName} OIDC requires issuer, client ID, redirect URI, and secret file together"; }
     ];
   };
 }

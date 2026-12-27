@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { expect, test } from "bun:test";
 import { connectPortalDatabase } from "../src/server/db/database";
-import { assignPortalGroupRoles, assignPortalUserRoles, bootstrapAdministrator, canUserAccessApplication, createPortalGroup, createPortalRole, currentUser, deleteLocalUser, effectivePermissionSources, hashPassword, hasPermission, setPortalGroupMembership, setPortalRolePermissions, updateLocalUserAccess } from "../src/server/auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, authenticateExternalIdentity, bootstrapAdministrator, canUserAccessApplication, createExternalGroupMapping, createLocalUser, createPortalGroup, createPortalRole, currentUser, deleteExternalGroupMapping, deleteLocalUser, effectivePermissionSources, hashPassword, hasPermission, listLocalUserSessions, listLocalUsers, listPortalGroups, replaceApplicationGrants, setPortalGroupMembership, setPortalRolePermissions, updateLocalUserAccess } from "../src/server/auth";
 import { createPortalApp } from "../src/server/app";
 
 const adminUrl = process.env.HANIX_PORTAL_TEST_ADMIN_URL;
@@ -40,7 +40,7 @@ if (adminUrl) {
 
       const first = await connectPortalDatabase(options);
       const firstRows = await first.sql`SELECT version FROM portal_schema_journal`;
-      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007"]);
+      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"]);
       const existingUsers = await first.sql`SELECT username FROM users`;
       expect(existingUsers.map((row) => row.username)).toEqual(["existing-admin"]);
       const promoted = await first.sql`SELECT is_global_admin, must_change FROM users WHERE username = 'existing-admin'`;
@@ -112,7 +112,7 @@ if (adminUrl) {
       expect((await readyApp.handle(new Request("http://portal.test/health"))).status).toBe(503);
       const restarted = await connectPortalDatabase(options);
       const restartedRows = await restarted.sql`SELECT count(*)::int AS count FROM portal_schema_journal`;
-      expect(restartedRows[0]?.count).toBe(7);
+      expect(restartedRows[0]?.count).toBe(9);
       await restarted.close();
     } finally {
       const cleanup = postgres(adminUrl);
@@ -408,6 +408,83 @@ if (adminUrl) {
       expect((await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/effective-permissions`, { headers: { cookie: unauthorizedLogin.headers.get("set-cookie")!.split(";")[0]! } }))).status).toBe(403);
       const badRole = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/roles`, { method: "PUT", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ roles: ["missing-role"] }) }));
       expect(badRole.status).toBe(400);
+      const localNamedAccount = await createLocalUser(database, "federated-name", "a-local-federated-password", "viewer");
+      if (!localNamedAccount.ok) throw new Error("Local account fixture could not be created.");
+      const externalClaims = { issuer: "https://auth.example.test/application/o/portal/", subject: "stable-subject-1", preferredUsername: "federated-name", displayName: "Federated User", email: "same@example.test" };
+      const externalLogin = await authenticateExternalIdentity(database, externalClaims, true);
+      if (!externalLogin.ok) throw new Error("Verified external identity could not be provisioned.");
+      expect(externalLogin.user.id).not.toBe(localNamedAccount.user.id);
+      expect(externalLogin.user).toMatchObject({ authSource: "authentik", displayName: "Federated User", mustChange: false, isGlobalAdmin: false, roles: ["viewer"] });
+      await assignPortalGroupRoles(database, groupA.group.id, ["notes-reader"]);
+      await assignPortalGroupRoles(database, groupB.group.id, ["operator"]);
+      await setPortalGroupMembership(database, groupB.group.id, externalLogin.user.id, true);
+      await replaceApplicationGrants(database, "notes", [{ type: "group", id: groupA.group.id, capability: "access" }], adminUser.id);
+      const groupMapping = await createExternalGroupMapping(database, externalClaims.issuer, "engineering", groupA.group.id);
+      expect(groupMapping.ok).toBe(true);
+      const mappedLogin = await authenticateExternalIdentity(database, { ...externalClaims, groups: ["engineering"] }, true);
+      if (!mappedLogin.ok) throw new Error("Mapped external group identity could not be refreshed.");
+      expect(mappedLogin.user.roles).toContain("notes-reader");
+      expect(mappedLogin.user.roles).toContain("operator");
+      expect((await effectivePermissionSources(database, externalLogin.user.id)).some((grant) => grant.permission === "application.read" && grant.resourceId === "notes" && grant.source.type === "authentik-group" && grant.source.slug === "engineering-team")).toBe(true);
+      expect((await listPortalGroups(database)).find((group) => group.id === groupA.group.id)?.members).toContain(externalLogin.user.id);
+      expect(await canUserAccessApplication(database, mappedLogin.user, "notes", "access")).toBe(true);
+      const mappedCurrentCookie = mappedLogin.cookie.split(";")[0]!;
+      const unmappedLogin = await authenticateExternalIdentity(database, { ...externalClaims, groups: [] }, true);
+      if (!unmappedLogin.ok) throw new Error("External group removal could not be synchronized.");
+      expect(unmappedLogin.user.roles).not.toContain("notes-reader");
+      expect(unmappedLogin.user.roles).toContain("operator");
+      expect(await createExternalGroupMapping(database, externalClaims.issuer, "engineering", groupA.group.id)).toMatchObject({ ok: false, reason: "mapping_exists" });
+      expect(await createExternalGroupMapping(database, externalClaims.issuer, "bad\nclaim", groupA.group.id)).toMatchObject({ ok: false, reason: "invalid_mapping" });
+      expect(await createExternalGroupMapping(database, externalClaims.issuer, "unknown-target", "999999999999")).toMatchObject({ ok: false, reason: "group_not_found" });
+      expect(await authenticateExternalIdentity(database, { ...externalClaims, groups: Array.from({ length: 101 }, (_, index) => `group-${index}`) }, true)).toMatchObject({ ok: false, reason: "invalid_identity" });
+      if (groupMapping.ok) expect(await deleteExternalGroupMapping(database, externalClaims.issuer, groupMapping.id)).toBe(true);
+      expect((await currentUser(database, new Request("https://portal.test", { headers: { cookie: mappedCurrentCookie } })))?.roles).not.toContain("notes-reader");
+      const oidcApp = createPortalApp({ database, oidc: {
+        issuer: externalClaims.issuer,
+        begin: async () => ({ state: "expected-state", nonce: "expected-nonce", codeVerifier: "expected-verifier", authorizationUrl: "https://auth.example.test/authorize" }),
+        callbackUrl: (request) => new URL(`https://portal.test/api/oidc/callback${new URL(request.url).search}`),
+        finish: async (_url, transaction) => {
+          expect(transaction).toEqual({ state: "expected-state", nonce: "expected-nonce", codeVerifier: "expected-verifier" });
+          return { issuer: externalClaims.issuer, subject: externalClaims.subject, claims: { preferred_username: "federated-name", name: "Federated User" } };
+        },
+      } });
+      const callback = await oidcApp.handle(new Request("https://portal.test/api/oidc/callback?code=opaque&state=expected-state", {
+        headers: { cookie: "hanix_portal_oidc_state=expected-state; hanix_portal_oidc_nonce=expected-nonce; hanix_portal_oidc_verifier=expected-verifier" },
+      }));
+      expect(callback.status).toBe(303);
+      expect(callback.headers.get("location")).toBe("https://portal.test/");
+      expect(callback.headers.getSetCookie()).toHaveLength(4);
+      const callbackSessionCookie = callback.headers.getSetCookie().find((value) => value.startsWith("hanix_portal_session="))!.split(";")[0]!;
+      expect((await currentUser(database, new Request("https://portal.test", { headers: { cookie: callbackSessionCookie } })))?.authSource).toBe("authentik");
+      const mappingListDenied = await oidcApp.handle(new Request("https://portal.test/api/admin/identity/group-mappings"));
+      expect(mappingListDenied.status).toBe(401);
+      const mappingCreate = await oidcApp.handle(new Request("https://portal.test/api/admin/identity/group-mappings", {
+        method: "POST", headers: { "content-type": "application/json", origin: "https://portal.test", cookie },
+        body: JSON.stringify({ externalGroup: "support-team", groupId: groupA.group.id }),
+      }));
+      expect(mappingCreate.status).toBe(201);
+      const mappingId = (await mappingCreate.json()).id as string;
+      const mappingList = await oidcApp.handle(new Request("https://portal.test/api/admin/identity/group-mappings", { headers: { cookie } }));
+      expect((await mappingList.json()).mappings).toContainEqual(expect.objectContaining({ id: mappingId, externalGroup: "support-team", groupSlug: "engineering-team" }));
+      const mappingDelete = await oidcApp.handle(new Request(`https://portal.test/api/admin/identity/group-mappings/${mappingId}`, { method: "DELETE", headers: { origin: "https://portal.test", cookie } }));
+      expect(mappingDelete.status).toBe(200);
+      const externalCookie = externalLogin.cookie.split(";")[0]!;
+      const externalCurrent = (await currentUser(database, new Request("https://portal.test", { headers: { cookie: externalCookie } })))!;
+      expect(externalCurrent.authSource).toBe("authentik");
+      expect((await listLocalUsers(database)).find((user) => user.id === externalLogin.user.id)).toMatchObject({ authSource: "authentik", identityIssuers: [externalClaims.issuer] });
+      const externalSessions = await listLocalUserSessions(database, externalLogin.user.id, externalCurrent.sessionId);
+      expect(externalSessions.every((session) => session.authSource === "authentik")).toBe(true);
+      expect(externalSessions.find((session) => session.current)).toMatchObject({ authSource: "authentik", current: true });
+      const repeatExternalLogin = await authenticateExternalIdentity(database, externalClaims, true);
+      if (!repeatExternalLogin.ok) throw new Error("Previously linked external identity was not found.");
+      expect(repeatExternalLogin.user.id).toBe(externalLogin.user.id);
+      const differentIssuer = await authenticateExternalIdentity(database, { ...externalClaims, issuer: "https://other.example.test/application/o/portal/" }, true);
+      if (!differentIssuer.ok) throw new Error("A distinct issuer and subject should provision a separate identity.");
+      expect(differentIssuer.user.id).not.toBe(externalLogin.user.id);
+      expect(differentIssuer.user.isGlobalAdmin).toBe(false);
+      expect((await updateLocalUserAccess(database, externalLogin.user.id, { enabled: false })).ok).toBe(true);
+      expect(await authenticateExternalIdentity(database, externalClaims, true)).toMatchObject({ ok: false, reason: "disabled" });
+      expect(await authenticateExternalIdentity(database, { issuer: "http://auth.example.test/", subject: "unsafe" }, true)).toMatchObject({ ok: false, reason: "invalid_identity" });
       await database.close();
     } finally {
       const cleanup = postgres(adminUrl);

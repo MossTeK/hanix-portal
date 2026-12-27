@@ -1465,6 +1465,10 @@
     url = "https://registry.npmjs.org/jiti/-/jiti-2.7.0.tgz";
     hash = "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==";
   };
+  "jose@6.3.1" = fetchurl {
+    url = "https://registry.npmjs.org/jose/-/jose-6.3.1.tgz";
+    hash = "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==";
+  };
   "js-tokens@4.0.0" = fetchurl {
     url = "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz";
     hash = "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==";
@@ -1605,6 +1609,10 @@
     url = "https://registry.npmjs.org/node-releases/-/node-releases-2.0.71.tgz";
     hash = "sha512-cStaBkGexA4a3nKGgUOEwSMTmRkRtj6KQGFAPpa/erYWTA72Hkc63mAP1pAC+TA96cdXdGbX5mKDojzdqRR1Kg==";
   };
+  "oauth4webapi@3.8.9" = fetchurl {
+    url = "https://registry.npmjs.org/oauth4webapi/-/oauth4webapi-3.8.9.tgz";
+    hash = "sha512-gyn4jpaxyYFm1epl3mwqc1sFShLjT9eq/63JW+Nvk286Lz6FC72pVv/SyhJHxo+sQiHEcjIHs4TtFKX/+Md07A==";
+  };
   "object-inspect@1.14.0" = fetchurl {
     url = "https://registry.npmjs.org/object-inspect/-/object-inspect-1.14.0.tgz";
     hash = "sha512-IVgHNlp/jwQX271+Xzoq9LZNTWXxZK+cEOrGBOBxXNbn7fapnZ+Ts6TVMgNOuAezwG2wdtnMX97tTPK6VEnuOQ==";
@@ -1620,6 +1628,10 @@
   "openapi-types@13.1.1" = fetchurl {
     url = "https://registry.npmjs.org/openapi-types/-/openapi-types-13.1.1.tgz";
     hash = "sha512-t5nEPDFpCBY0Sz0MwZ+D8W0u/cOuYJ/xuN9RnUv76yFyKHE3b+dA//UMqJcc2wy4g+AEwcTOpdke5CLs20GddA==";
+  };
+  "openid-client@6.9.1" = fetchurl {
+    url = "https://registry.npmjs.org/openid-client/-/openid-client-6.9.1.tgz";
+    hash = "sha512-wysSRjtNRRpu1S/HCVaQ7LRPSNc42lhS1szB1SihVTcA2kAarpzKyvAd+sjFX41ky7iDblGerORC8ASwpt3zqA==";
   };
   "own-keys@1.0.2" = fetchurl {
     url = "https://registry.npmjs.org/own-keys/-/own-keys-1.0.2.tgz";

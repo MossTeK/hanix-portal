@@ -33,6 +33,34 @@ describe("Portal HTTP boundary", () => {
     expect(response.headers.get("content-type")).toContain("application/problem+json");
     expect((await response.json()).code).toBe("forbidden");
   });
+
+  test("reports OIDC disabled and rejects an unconfigured start", async () => {
+    expect(await (await app.handle(new Request("http://portal.test/api/auth/options"))).json()).toEqual({ oidcEnabled: false });
+    const response = await app.handle(new Request("https://hanix.mossmsp.com/api/auth/oidc/start"));
+    expect(response.status).toBe(404);
+  });
+
+  test("starts OIDC with short lived secure transaction cookies and clears incomplete callbacks", async () => {
+    const flow = {
+      issuer: "https://auth.example.test/",
+      begin: async () => ({ state: "state-value", nonce: "nonce-value", codeVerifier: "verifier-value", authorizationUrl: "https://auth.example.test/authorize?client_id=portal" }),
+      finish: async () => { throw new Error("not expected without cookies"); },
+      callbackUrl: (request: Request) => new URL(`https://hanix.mossmsp.com/api/oidc/callback${new URL(request.url).search}`),
+    };
+    const enabled = createPortalApp({ oidc: flow });
+    const start = await enabled.handle(new Request("https://hanix.mossmsp.com/api/auth/oidc/start"));
+    expect(start.status).toBe(303);
+    expect(start.headers.get("location")).toBe("https://auth.example.test/authorize?client_id=portal");
+    const cookies = start.headers.getSetCookie();
+    expect(cookies).toHaveLength(3);
+    expect(cookies.every((cookie) => cookie.includes("HttpOnly; SameSite=Lax; Max-Age=300; Secure"))).toBe(true);
+    expect(cookies.every((cookie) => cookie.includes("Path=/api/oidc/callback"))).toBe(true);
+    const callback = await enabled.handle(new Request("https://hanix.mossmsp.com/api/oidc/callback?error=access_denied"));
+    expect(callback.status).toBe(303);
+    expect(callback.headers.get("location")).toBe("https://hanix.mossmsp.com/?auth=failed");
+    expect(callback.headers.getSetCookie()).toHaveLength(3);
+    expect(callback.headers.get("cache-control")).toBe("no-store");
+  });
 });
 
 test("rejects invalid listener ports at startup", () => {
@@ -47,6 +75,29 @@ test("rejects invalid listener ports at startup", () => {
   });
   expect(readRuntimeConfig({ CREDENTIALS_DIRECTORY: "/run/credentials/hanix-portal.service" }).database.passwordFile)
     .toBe("/run/credentials/hanix-portal.service/hanix-portal-db-password");
+  expect(readRuntimeConfig({ NODE_ENV: "production" }).oidc).toBeNull();
+  expect(readRuntimeConfig({
+    HANIX_PORTAL_PUBLIC_ORIGIN: "https://hanix.mossmsp.com",
+    HANIX_PORTAL_OIDC_ISSUER: "https://auth.mossmsp.com/application/o/hanix-portal/",
+    HANIX_PORTAL_OIDC_CLIENT_ID: "hanix-portal",
+    HANIX_PORTAL_OIDC_REDIRECT_URI: "https://hanix.mossmsp.com/api/oidc/callback",
+    CREDENTIALS_DIRECTORY: "/run/credentials/hanix-portal.service",
+  }).oidc).toEqual({
+    issuer: "https://auth.mossmsp.com/application/o/hanix-portal/",
+    clientId: "hanix-portal",
+    redirectUri: "https://hanix.mossmsp.com/api/oidc/callback",
+    clientSecretFile: "/run/credentials/hanix-portal.service/hanix-oidc",
+  });
+  expect(() => readRuntimeConfig({
+    HANIX_PORTAL_OIDC_ISSUER: "https://auth.mossmsp.com/application/o/hanix-portal/",
+  })).toThrow("Portal OIDC requires issuer");
+  expect(() => readRuntimeConfig({
+    HANIX_PORTAL_PUBLIC_ORIGIN: "https://hanix.mossmsp.com",
+    HANIX_PORTAL_OIDC_ISSUER: "http://auth.mossmsp.com/application/o/hanix-portal/",
+    HANIX_PORTAL_OIDC_CLIENT_ID: "hanix-portal",
+    HANIX_PORTAL_OIDC_REDIRECT_URI: "https://hanix.mossmsp.com/api/oidc/callback",
+    CREDENTIALS_DIRECTORY: "/run/credentials/hanix-portal.service",
+  })).toThrow("clean HTTPS issuer URL");
 });
 
 test("keeps API error detail stable and avoids internal exception messages", () => {

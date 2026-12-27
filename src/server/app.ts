@@ -3,16 +3,46 @@ import { resolve, sep } from "node:path";
 import { healthModule } from "./modules/health";
 import { PortalError, toApiProblem } from "./errors";
 import type { PortalDatabase } from "./db/database";
-import { assignPortalGroupRoles, assignPortalUserRoles, canUserAccessApplication, changePassword, clearSessionCookie, createLocalUser, createPortalGroup, createPortalRole, currentUser, effectivePermissionSources, hasPermission, issuePasswordReset, listApplicationGrants, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, replaceApplicationGrants, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
+import type { OidcTransaction, VerifiedOidcIdentity } from "./oidc";
+import { assignPortalGroupRoles, assignPortalUserRoles, authenticateExternalIdentity, canUserAccessApplication, changePassword, clearSessionCookie, createExternalGroupMapping, createLocalUser, createPortalGroup, createPortalRole, currentUser, deleteExternalGroupMapping, effectivePermissionSources, hasPermission, issuePasswordReset, listApplicationGrants, listExternalGroupMappings, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, replaceApplicationGrants, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
 
 export interface CreatePortalAppOptions {
   serveClient?: boolean;
   webRoot?: string;
   database?: PortalDatabase;
+  oidc?: PortalOidcFlow;
+}
+
+export interface PortalOidcFlow {
+  readonly issuer: string;
+  begin(): Promise<OidcTransaction>;
+  finish(currentUrl: URL, transaction: Pick<OidcTransaction, "state" | "nonce" | "codeVerifier">): Promise<VerifiedOidcIdentity>;
+  callbackUrl(request: Request): URL;
 }
 
 function validUserId(value: string) {
   return /^[1-9][0-9]{0,17}$/.test(value);
+}
+
+const oidcCookieNames = ["hanix_portal_oidc_state", "hanix_portal_oidc_nonce", "hanix_portal_oidc_verifier"] as const;
+
+function requestCookie(request: Request, name: string) {
+  return (request.headers.get("cookie") ?? "").split(";").map((entry) => entry.trim())
+    .find((entry) => entry.startsWith(`${name}=`))?.slice(name.length + 1) ?? null;
+}
+
+function oidcTransactionCookie(name: string, value: string, secure: boolean) {
+  return `${name}=${value}; Path=/api/oidc/callback; HttpOnly; SameSite=Lax; Max-Age=300${secure ? "; Secure" : ""}`;
+}
+
+function clearOidcTransactionCookies(secure: boolean) {
+  return oidcCookieNames.map((name) => `${name}=; Path=/api/oidc/callback; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`);
+}
+
+function portalRedirect(location: string, cookies: string[]) {
+  const headers = new Headers({ location, "cache-control": "no-store" });
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
+  return new Response(null, { status: 303, headers });
 }
 
 async function requireUserAdministrator(database: PortalDatabase, request: Request) {
@@ -33,6 +63,46 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
       return problem.body;
     })
     .use(healthModule(options.database))
+    .get("/api/auth/options", ({ set }) => {
+      set.headers["cache-control"] = "no-store";
+      return { oidcEnabled: options.oidc !== undefined };
+    })
+    .get("/api/auth/oidc/start", async ({ request }) => {
+      if (!options.oidc) throw new PortalError(404, "not_found", "Authentik sign-in is not enabled for this Portal.");
+      if (!requestIsSecure(request)) throw new PortalError(400, "bad_request", "Authentik sign-in requires the public HTTPS Portal route.");
+      const transaction = await options.oidc.begin();
+      return portalRedirect(transaction.authorizationUrl, [
+        oidcTransactionCookie(oidcCookieNames[0], transaction.state, true),
+        oidcTransactionCookie(oidcCookieNames[1], transaction.nonce, true),
+        oidcTransactionCookie(oidcCookieNames[2], transaction.codeVerifier, true),
+      ]);
+    }, { detail: { summary: "Start a secure Authentik OIDC authorization-code flow" } })
+    .get("/api/oidc/callback", async ({ request }) => {
+      const callback = options.oidc?.callbackUrl(request);
+      const redirect = new URL(callback?.origin ?? request.url);
+      redirect.pathname = "/";
+      redirect.search = "?auth=failed";
+      const secure = requestIsSecure(request);
+      if (!options.oidc || !options.database) return portalRedirect(redirect.href, clearOidcTransactionCookies(secure));
+      const state = requestCookie(request, oidcCookieNames[0]);
+      const nonce = requestCookie(request, oidcCookieNames[1]);
+      const codeVerifier = requestCookie(request, oidcCookieNames[2]);
+      if (!state || !nonce || !codeVerifier) return portalRedirect(redirect.href, clearOidcTransactionCookies(secure));
+      try {
+        const identity = await options.oidc.finish(callback!, { state, nonce, codeVerifier });
+        const result = await authenticateExternalIdentity(options.database, {
+          issuer: identity.issuer,
+          subject: identity.subject,
+          preferredUsername: identity.claims.preferred_username,
+          displayName: identity.claims.name,
+          groups: identity.claims.groups,
+        }, secure);
+        if (!result.ok) return portalRedirect(redirect.href, clearOidcTransactionCookies(secure));
+        return portalRedirect(new URL("/", callback!).href, [result.cookie, ...clearOidcTransactionCookies(secure)]);
+      } catch {
+        return portalRedirect(redirect.href, clearOidcTransactionCookies(secure));
+      }
+    }, { detail: { summary: "Complete the Authentik OIDC identity callback" } })
     .post("/api/auth/login", async ({ request, set, body }) => {
       if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This sign-in request did not come from the Portal.");
       if (!options.database) throw new PortalError(503, "unavailable", "Portal authentication is unavailable.");
@@ -98,6 +168,29 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
       await requireUserAdministrator(options.database, request);
       set.headers["cache-control"] = "no-store";
       return { groups: await listPortalGroups(options.database) };
+    })
+    .get("/api/admin/identity/group-mappings", async ({ request, set }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal identity mappings are unavailable.");
+      await requireUserAdministrator(options.database, request);
+      set.headers["cache-control"] = "no-store";
+      return { issuer: options.oidc?.issuer ?? null, mappings: options.oidc ? await listExternalGroupMappings(options.database, options.oidc.issuer) : [] };
+    })
+    .post("/api/admin/identity/group-mappings", async ({ request, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This identity mapping request did not come from the Portal.");
+      if (!options.database || !options.oidc) throw new PortalError(503, "unavailable", "Portal OIDC identity mappings are not configured.");
+      await requireUserAdministrator(options.database, request);
+      const input = body as { externalGroup?: unknown; groupId?: unknown };
+      if (typeof input?.externalGroup !== "string" || typeof input?.groupId !== "string") throw new PortalError(400, "bad_request", "Select one exact Authentik group and an existing Portal group.");
+      const result = await createExternalGroupMapping(options.database, options.oidc.issuer, input.externalGroup, input.groupId);
+      if (!result.ok) throw new PortalError(result.reason === "mapping_exists" ? 409 : result.reason === "group_not_found" ? 404 : 400, result.reason === "mapping_exists" ? "conflict" : result.reason === "group_not_found" ? "not_found" : "bad_request", result.reason === "mapping_exists" ? "That Authentik group already has a Portal mapping." : result.reason === "group_not_found" ? "The selected Portal group no longer exists." : "The group mapping is invalid.");
+      set.status = 201; set.headers["cache-control"] = "no-store"; return { id: result.id };
+    })
+    .delete("/api/admin/identity/group-mappings/:mappingId", async ({ request, params, set }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This identity mapping request did not come from the Portal.");
+      if (!options.database || !options.oidc) throw new PortalError(503, "unavailable", "Portal OIDC identity mappings are not configured.");
+      await requireUserAdministrator(options.database, request);
+      if (!await deleteExternalGroupMapping(options.database, options.oidc.issuer, params.mappingId)) throw new PortalError(404, "not_found", "The selected identity mapping does not exist.");
+      set.headers["cache-control"] = "no-store"; return { ok: true };
     })
     .post("/api/admin/groups", async ({ request, set, body }) => {
       if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This group request did not come from the Portal.");
