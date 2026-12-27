@@ -11,7 +11,7 @@
       pkgs = import nixpkgs { inherit system; overlays = [ bun2nix.overlays.default ]; };
       package = pkgs.stdenvNoCC.mkDerivation {
         pname = "hanix-portal";
-        version = "1.0.0-alpha.10";
+        version = "1.0.0-alpha.11";
         src = ./.;
         nativeBuildInputs = [ pkgs.bun pkgs.bun2nix.hook ];
         bunDeps = pkgs.bun2nix.fetchBunDeps { bunNix = ./bun.nix; };
@@ -45,7 +45,7 @@
           title = "HaNix Portal";
           description = "Secure workspace and administration portal for HaNix.";
           icon = "/favicon.svg";
-          version = "1.0.0-alpha.10";
+          version = "1.0.0-alpha.11";
           sourceRevision = if self ? rev then self.rev else if self ? dirtyRev then self.dirtyRev else "uncommitted";
           systems = [ system ];
           capabilities = { web = true; sso = true; storage = true; vip = true; };
@@ -56,7 +56,7 @@
           port = 8080;
           readiness = "http";
           readinessPath = "/health";
-          startupTimeout = 30;
+          startupTimeout = 120;
           shutdownTimeout = 30;
           resources = { cpuShares = 100; memoryBytes = 268435456; };
           dependencies = [ "postgresql" ];

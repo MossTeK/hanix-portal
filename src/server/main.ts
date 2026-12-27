@@ -9,7 +9,7 @@ const config = readRuntimeConfig(process.env);
 let oidc: PortalOidcClient | undefined;
 if (config.oidc) {
   let clientSecret = "";
-  for (let attempt = 1; attempt <= 6 && !oidc; attempt += 1) {
+  for (let attempt = 1; attempt <= 12 && !oidc; attempt += 1) {
     try {
       clientSecret = (await Bun.file(config.oidc.clientSecretFile).text()).trim();
       oidc = await PortalOidcClient.discover({ ...config.oidc, clientSecret });
@@ -24,8 +24,8 @@ if (config.oidc) {
       const detail = error instanceof Error
         ? `${error.name}${"code" in error && typeof error.code === "string" ? ` (${error.code})` : ""}: ${error.message.replaceAll(clientSecret, "[redacted]")}${responseDetail}`
         : `Unknown discovery error${responseDetail}`;
-      console.error(`Portal Authentik OIDC discovery attempt ${attempt}/6 failed. ${detail}`);
-      if (attempt < 6) await Bun.sleep(Math.min(1_000 * 2 ** (attempt - 1), 8_000));
+      console.error(`Portal Authentik OIDC discovery attempt ${attempt}/12 failed. ${detail}`);
+      if (attempt < 12) await Bun.sleep(Math.min(1_000 * 2 ** (attempt - 1), 8_000));
     }
   }
   if (!oidc) {
