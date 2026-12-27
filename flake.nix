@@ -40,7 +40,11 @@
         schemaVersion = 1;
         appId = "hanix.portal";
         instanceId = "hanix-portal";
+        title = "HaNix Portal";
+        description = "Secure workspace and administration portal for HaNix.";
+        icon = "/favicon.svg";
         version = "1.0.0-alpha.1";
+        sourceRevision = if self ? rev then self.rev else if self ? dirtyRev then self.dirtyRev else "uncommitted";
         systems = [ system ];
         capabilities = { web = true; sso = false; storage = true; vip = true; };
         module = self.nixosModules.default;
