@@ -1,27 +1,40 @@
 # HaNix Portal
 
-The Portal is a registry-managed HaNix app. It presents authorized apps,
-personal workspaces, and normalized live HaNix observations; it does not own
-fleet configuration or scheduling.
+HaNix Portal is being rebuilt as a registry-managed Bun, Elysia, TypeScript,
+React and PostgreSQL application. The controller remains the owner of app
+placement and deployment. The Portal will consume only supported HaNix
+interfaces and will not write scheduler or etcd state directly.
 
-## Runtime data
+## Current implementation
 
-The service stores accounts, access grants, preferences, workspace folders,
-layouts, and audit records in its dedicated `hanix_portal` PostgreSQL database.
-The fleet supplies the database password through a systemd credential. The old
-`/srv/hanix/apps/hanix-portal/portal.db` file is opened read-only and imported
-once; it is retained as the migration source. Current cluster observations are
-read by the server from etcd. RSS and calendar sources are fetched through
-authenticated server endpoints that require HTTPS and reject local/private
-destinations. Grafana frames require an administrator-approved origin.
+The application shell supports Home, Workspaces, permission-aware navigation,
+theme preference, responsive navigation and explicit connection states. Its
+preview fixtures exist only in Vite development builds. The production
+bootstrap endpoint requires authentication and returns no sample session or
+infrastructure data. Authentication, persistent workspace behavior and the
+administration integrations are still being implemented; this revision is not
+ready to replace the running production Portal.
 
-## Checks
+The PostgreSQL client uses an ordered schema migration journal. In the fleet,
+the database password is supplied as a systemd credential; its value is read
+only by the process at startup. Existing database files and application data
+are not removed or rewritten by this source tree.
 
-`nix flake check` builds the browser bundle and Bun server bundle and evaluates
-the NixOS module. `bun test` exercises a PostgreSQL-backed test database; set
-`HANIX_PORTAL_TEST_ADMIN_URL` to a disposable PostgreSQL administrative URL.
-Tests create and drop uniquely named databases and do not connect to production.
+## Development and checks
 
-The package expects `HANIX_PORTAL_DATABASE_URL` only for local development. In
-the fleet, the module reads the database password from a protected systemd
-credential and builds the connection string in the Portal process.
+Use Bun 1.4.4, matching the current HaNix fleet Nixpkgs input.
+
+```sh
+bun install --frozen-lockfile
+bun run check
+nix flake check
+```
+
+Database integration tests use a disposable local PostgreSQL instance. Set
+`HANIX_PORTAL_TEST_ADMIN_URL` to its administrative connection string; tests
+create and drop a uniquely named database. Never point this variable at a
+production database.
+
+The Nix package exports a native HaNix application contract and non-root
+systemd service. It is activated through the registry and private fleet, never
+by starting an unmanaged production service.

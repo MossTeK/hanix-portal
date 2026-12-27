@@ -1,47 +1,50 @@
 {
   description = "HaNix registry-managed portal";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
-  outputs = { self, nixpkgs, ... }:
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/f13cc2263db2091fb4650f8029eb334455cbde33";
+    bun2nix.url = "github:nix-community/bun2nix?ref=2.1.2";
+    bun2nix.inputs.nixpkgs.follows = "nixpkgs";
+  };
+  outputs = { self, nixpkgs, bun2nix, ... }:
     let
       system = "x86_64-linux";
-      pkgs = import nixpkgs { inherit system; };
-      postgresModule = builtins.fetchTarball {
-        url = "https://registry.npmjs.org/postgres/-/postgres-4.3.0.tgz";
-        sha256 = "1lk4fyn8cka3gi7fywmg30hav95gf5lgcjwzl765avqgj377175p";
-      };
-    in {
-      packages.${system}.default = pkgs.stdenvNoCC.mkDerivation {
+      pkgs = import nixpkgs { inherit system; overlays = [ bun2nix.overlays.default ]; };
+      package = pkgs.stdenvNoCC.mkDerivation {
         pname = "hanix-portal";
-        version = "0.3.9";
+        version = "1.0.0-alpha.1";
         src = ./.;
-        nativeBuildInputs = [ pkgs.bun ];
+        nativeBuildInputs = [ pkgs.bun pkgs.bun2nix.hook ];
+        bunDeps = pkgs.bun2nix.fetchBunDeps { bunNix = ./bun.nix; };
         buildPhase = ''
-          mkdir -p node_modules/postgres
-          cp -r ${postgresModule}/. node_modules/postgres/
-          bun build web/main.js --outdir dist --minify
-          bun build server/server.js --target=bun --packages=bundle --outfile dist/server.js
+          runHook preBuild
+          bun run build
+          runHook postBuild
         '';
         installPhase = ''
-          mkdir -p $out/lib/hanix-portal/dist $out/bin
+          runHook preInstall
+          mkdir -p $out/lib/hanix-portal $out/bin
           cp -r dist $out/lib/hanix-portal/
-          cp web/index.html web/theme.css $out/lib/hanix-portal/dist/
           cat > $out/bin/hanix-portal <<EOF
           #!${pkgs.bash}/bin/bash
-          exec ${pkgs.bun}/bin/bun $out/lib/hanix-portal/dist/server.js "\$@"
+          cd $out/lib/hanix-portal
+          exec ${pkgs.bun}/bin/bun dist/server.js "\$@"
           EOF
           chmod +x $out/bin/hanix-portal
+          runHook postInstall
         '';
       };
+    in {
+      packages.${system}.default = package;
       nixosModules.default = ./nix/module.nix;
       hanixApps.hanix-portal = {
         schemaVersion = 1;
         appId = "hanix.portal";
         instanceId = "hanix-portal";
-        version = "0.3.9";
-        systems = [ "x86_64-linux" ];
+        version = "1.0.0-alpha.1";
+        systems = [ system ];
         capabilities = { web = true; sso = false; storage = true; vip = true; };
         module = self.nixosModules.default;
-        package = self.packages.x86_64-linux.default;
+        inherit package;
         units = [ "hanix-portal.service" ];
         mainUnit = "hanix-portal.service";
         port = 8080;
@@ -49,14 +52,14 @@
         readinessPath = "/health";
         startupTimeout = 30;
         shutdownTimeout = 30;
-        resources = { cpuShares = 100; memoryBytes = 134217728; };
+        resources = { cpuShares = 100; memoryBytes = 268435456; };
         dependencies = [ "postgresql" ];
         storage = [ "/srv/hanix/apps/hanix-portal" ];
       };
       checks.${system}.package = pkgs.runCommand "hanix-portal-package" { } ''
-        test -x ${self.packages.${system}.default}/bin/hanix-portal
-        test -s ${self.packages.${system}.default}/lib/hanix-portal/dist/server.js
-        test -s ${self.packages.${system}.default}/lib/hanix-portal/dist/main.js
+        test -x ${package}/bin/hanix-portal
+        test -s ${package}/lib/hanix-portal/dist/server.js
+        test -s ${package}/lib/hanix-portal/dist/client/index.html
         touch $out
       '';
     };

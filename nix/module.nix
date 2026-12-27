@@ -5,16 +5,16 @@ in {
     package = lib.mkOption { type = lib.types.package; default = null; };
     tokenFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = "/run/secrets/hanix-portal-token"; };
     host = lib.mkOption { type = lib.types.str; default = "0.0.0.0"; };
-    endpoints = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ "127.0.0.1" ]; };
+    endpoints = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; description = "Deprecated compatibility option; listener addresses are owned by the node firewall and HaNix route contract."; };
     legacyDatabasePath = lib.mkOption { type = lib.types.str; default = "/srv/hanix/apps/hanix-portal/portal.db"; description = "Read-only SQLite source for the one-time PostgreSQL import."; };
-    databaseHost = lib.mkOption { type = lib.types.str; default = "192.168.2.206"; };
+    databaseHost = lib.mkOption { type = lib.types.str; default = "127.0.0.1"; description = "Database host set by the private fleet when PostgreSQL is external."; };
     databaseName = lib.mkOption { type = lib.types.str; default = "hanix_portal"; };
     databasePasswordFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; };
     grafanaOrigins = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; description = "HTTPS origins explicitly approved for workspace Grafana frames."; };
     user = lib.mkOption { type = lib.types.str; default = "hanix-portal"; };
     group = lib.mkOption { type = lib.types.str; default = "hanix-portal"; };
     oidcSecretFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = "/run/secrets/hanix-portal-oidc-client-secret"; };
-    publicOrigin = lib.mkOption { type = lib.types.nullOr lib.types.str; default = "https://hanix.mossmsp.com"; description = "Trusted public origin used for reverse-proxy request validation."; };
+    publicOrigin = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "Trusted public origin used for reverse-proxy request validation."; };
     bootstrap = lib.mkOption { type = lib.types.bool; default = false; description = "Create the initial portal administrator from a protected password credential."; };
     bootstrapPasswordFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; description = "Protected password file used only when creating the initial portal administrator."; };
   };
@@ -27,24 +27,30 @@ in {
       wants = [ "network-online.target" ];
       unitConfig.RequiresMountsFor = [ settings.legacyDatabasePath ];
       serviceConfig = {
-        ExecStart = lib.concatStringsSep " " ([ "${settings.package}/bin/hanix-portal" "--host" settings.host "--port" (toString settings.port) ] ++ lib.concatMap (endpoint: [ "--endpoint" endpoint ]) settings.endpoints);
-        EnvironmentFile = settings.tokenFile;
+        ExecStart = "${settings.package}/bin/hanix-portal";
         Environment = [
           "HANIX_PORTAL_HOST=${settings.host}"
           "HANIX_PORTAL_PORT=${toString settings.port}"
-          "HANIX_PORTAL_ENDPOINTS=${lib.concatStringsSep "," settings.endpoints}"
-          "HANIX_PORTAL_LEGACY_DB=${settings.legacyDatabasePath}"
           "HANIX_PORTAL_DATABASE_HOST=${settings.databaseHost}"
           "HANIX_PORTAL_DATABASE_NAME=${settings.databaseName}"
+          "HANIX_PORTAL_DATABASE_USER=hanix_portal"
           "HANIX_PORTAL_GRAFANA_ORIGINS=${lib.concatStringsSep "," settings.grafanaOrigins}"
           "HANIX_PORTAL_BOOTSTRAP=${if settings.bootstrap then "true" else "false"}"
         ] ++ lib.optional (settings.publicOrigin != null) "HANIX_PORTAL_PUBLIC_ORIGIN=${settings.publicOrigin}";
         User = settings.user;
         Group = settings.group;
         Restart = "on-failure";
+        RestartSec = "3s";
+        TimeoutStopSec = "30s";
+        KillSignal = "SIGTERM";
+        UMask = "0077";
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        CapabilityBoundingSet = "";
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
         ReadOnlyPaths = [ (builtins.dirOf settings.legacyDatabasePath) ];
         LoadCredential = lib.optionals (settings.oidcSecretFile != null) [ "hanix-oidc:${settings.oidcSecretFile}" ]
           ++ lib.optionals (settings.bootstrapPasswordFile != null) [ "hanix-bootstrap-password:${settings.bootstrapPasswordFile}" ]
