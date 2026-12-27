@@ -32,6 +32,7 @@ in {
       serviceConfig = {
         ExecStart = "${settings.package}/bin/hanix-portal";
         Environment = [
+          "NODE_ENV=production"
           "HANIX_PORTAL_HOST=${settings.host}"
           "HANIX_PORTAL_PORT=${toString settings.port}"
           "HANIX_PORTAL_DATABASE_HOST=${settings.databaseHost}"
