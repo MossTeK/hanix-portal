@@ -1,10 +1,12 @@
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 const sourceRoot = fileURLToPath(new URL("./src/client", import.meta.url));
+const appVersion = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version as string;
 
 export default defineConfig({
   root: sourceRoot,
@@ -14,7 +16,8 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: "prompt",
-      injectRegister: "auto",
+      filename: `sw-${appVersion}.js`,
+      injectRegister: "inline",
       workbox: {
         navigateFallbackDenylist: [/^\/api(?:\/|$)/],
       },
