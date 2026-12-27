@@ -78,15 +78,11 @@ function safeEqualText(left: string, right: string) {
   return timingSafeEqual(leftHash, rightHash);
 }
 
-function permissionsFor(user: { is_global_admin: boolean; role: string; role_keys?: string[] }) {
+function permissionsFor(user: { is_global_admin: boolean; permission_keys?: string[] }) {
   // This marker keeps the client view in sync; authorization uses the
   // persisted global-admin flag, so new permissions need no catalog update.
   if (user.is_global_admin) return ["*"];
-  const roles = new Set([user.role, ...(user.role_keys ?? [])]);
-  return [...new Set([
-    ...(roles.has("operator") ? ["infrastructure.read", "workspace.read", "application.read"] : []),
-    ...(roles.has("viewer") ? ["workspace.read", "application.read"] : []),
-  ])];
+  return [...new Set(user.permission_keys ?? [])];
 }
 
 export function hasPermission(user: Pick<AuthUser, "isGlobalAdmin" | "permissions">, permission: string) {
@@ -111,9 +107,13 @@ async function findUser(database: PortalDatabase, username: string) {
         SELECT r.role_key FROM portal_user_roles ur JOIN portal_roles r ON r.id = ur.role_id WHERE ur.user_id = u.id
         UNION
         SELECT r.role_key FROM portal_group_memberships gm JOIN portal_group_roles gr ON gr.group_id = gm.group_id JOIN portal_roles r ON r.id = gr.role_id WHERE gm.user_id = u.id
-      ) assigned ORDER BY assigned.role_key) AS role_keys
+      ) assigned ORDER BY assigned.role_key) AS role_keys,
+      ARRAY(SELECT DISTINCT CASE WHEN rp.resource_id = '' THEN rp.permission_key ELSE p.resource_type || ':' || rp.resource_id || '.' || p.action END
+        FROM (SELECT ur.role_id FROM portal_user_roles ur WHERE ur.user_id = u.id UNION SELECT gr.role_id FROM portal_group_memberships gm JOIN portal_group_roles gr ON gr.group_id = gm.group_id WHERE gm.user_id = u.id) assigned_roles
+        JOIN portal_role_permissions rp ON rp.role_id = assigned_roles.role_id JOIN portal_permissions p ON p.permission_key = rp.permission_key
+        ORDER BY 1) AS permission_keys
     FROM users u WHERE u.username = ${username} LIMIT 1`;
-  return rows[0] as ({ id: string; username: string; password_hash: string; role: string; enabled: boolean; must_change: boolean; is_global_admin: boolean; role_keys: string[] } | undefined);
+  return rows[0] as ({ id: string; username: string; password_hash: string; role: string; enabled: boolean; must_change: boolean; is_global_admin: boolean; role_keys: string[]; permission_keys: string[] } | undefined);
 }
 
 export async function currentUser(database: PortalDatabase, request: Request): Promise<AuthUser | null> {
@@ -125,11 +125,15 @@ export async function currentUser(database: PortalDatabase, request: Request): P
         SELECT r.role_key FROM portal_user_roles ur JOIN portal_roles r ON r.id = ur.role_id WHERE ur.user_id = u.id
         UNION
         SELECT r.role_key FROM portal_group_memberships gm JOIN portal_group_roles gr ON gr.group_id = gm.group_id JOIN portal_roles r ON r.id = gr.role_id WHERE gm.user_id = u.id
-      ) assigned ORDER BY assigned.role_key) AS role_keys
+      ) assigned ORDER BY assigned.role_key) AS role_keys,
+      ARRAY(SELECT DISTINCT CASE WHEN rp.resource_id = '' THEN rp.permission_key ELSE p.resource_type || ':' || rp.resource_id || '.' || p.action END
+        FROM (SELECT ur.role_id FROM portal_user_roles ur WHERE ur.user_id = u.id UNION SELECT gr.role_id FROM portal_group_memberships gm JOIN portal_group_roles gr ON gr.group_id = gm.group_id WHERE gm.user_id = u.id) assigned_roles
+        JOIN portal_role_permissions rp ON rp.role_id = assigned_roles.role_id JOIN portal_permissions p ON p.permission_key = rp.permission_key
+        ORDER BY 1) AS permission_keys
     FROM portal_auth_sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ${tokenHash(token)} AND s.revoked_at IS NULL AND s.expires_at > now() AND u.enabled = true
     LIMIT 1`;
-  const row = rows[0] as ({ id: string; session_id: string; username: string; role: string; must_change: boolean; is_global_admin: boolean; role_keys: string[] } | undefined);
+  const row = rows[0] as ({ id: string; session_id: string; username: string; role: string; must_change: boolean; is_global_admin: boolean; role_keys: string[]; permission_keys: string[] } | undefined);
   if (!row) return null;
   return { id: String(row.id), sessionId: String(row.session_id), username: row.username, displayName: row.username, roles: row.role_keys, mustChange: row.must_change, isGlobalAdmin: row.is_global_admin, permissions: permissionsFor(row) };
 }
@@ -367,12 +371,65 @@ export async function revokeLocalUserSession(database: PortalDatabase, userId: s
   return rows.length === 1;
 }
 
-export interface PortalRoleRecord { id: string; key: string; name: string; isSystem: boolean }
+export interface PortalRoleRecord { id: string; key: string; name: string; isSystem: boolean; permissions: { key: string; resourceId: string | null }[] }
 export interface PortalGroupRecord { id: string; slug: string; name: string; description: string; memberCount: number; roles: string[] }
 
 export async function listPortalRoles(database: PortalDatabase) {
-  const rows = await database.sql`SELECT id, role_key, display_name, is_system FROM portal_roles ORDER BY display_name, role_key`;
-  return rows.map((row) => ({ id: String(row.id), key: String(row.role_key), name: String(row.display_name), isSystem: Boolean(row.is_system) }));
+  const rows = await database.sql`SELECT id, role_key, display_name, is_system,
+    COALESCE((SELECT json_agg(json_build_object('key', rp.permission_key, 'resourceId', NULLIF(rp.resource_id, '')) ORDER BY rp.permission_key, rp.resource_id) FROM portal_role_permissions rp WHERE rp.role_id = r.id), '[]'::json) AS permissions
+    FROM portal_roles r ORDER BY display_name, role_key`;
+  return rows.map((row) => ({ id: String(row.id), key: String(row.role_key), name: String(row.display_name), isSystem: Boolean(row.is_system), permissions: Array.isArray(row.permissions) ? row.permissions as { key: string; resourceId: string | null }[] : [] } satisfies PortalRoleRecord));
+}
+
+export async function listPortalPermissions(database: PortalDatabase) {
+  const rows = await database.sql`SELECT permission_key, resource_type, action, description FROM portal_permissions ORDER BY resource_type, action, permission_key`;
+  return rows.map((row) => ({ key: String(row.permission_key), resourceType: String(row.resource_type), action: String(row.action), description: String(row.description) }));
+}
+
+export async function createPortalRole(database: PortalDatabase, keyInput: string, nameInput: string) {
+  const key = keyInput.trim().toLowerCase();
+  const name = nameInput.trim().replace(/\s+/g, " ");
+  if (!/^[a-z][a-z0-9._-]{1,63}$/.test(key) || name.length < 2 || name.length > 80) return { ok: false as const, reason: "invalid_role" as const };
+  const rows = await database.sql`INSERT INTO portal_roles (role_key, display_name, is_system) VALUES (${key}, ${name}, false) ON CONFLICT DO NOTHING RETURNING id`;
+  return rows.length ? { ok: true as const, id: String(rows[0]!.id), key, name } : { ok: false as const, reason: "role_exists" as const };
+}
+
+export async function updatePortalRole(database: PortalDatabase, roleId: string, nameInput: string) {
+  const name = nameInput.trim().replace(/\s+/g, " ");
+  if (name.length < 2 || name.length > 80) return { ok: false as const, reason: "invalid_role" as const };
+  const rows = await database.sql`UPDATE portal_roles SET display_name = ${name}, updated_at = now() WHERE id = ${roleId} AND is_system = false RETURNING id`;
+  return rows.length ? { ok: true as const } : { ok: false as const, reason: "not_found_or_system" as const };
+}
+
+export async function setPortalRolePermissions(database: PortalDatabase, roleId: string, grants: { key: string; resourceId?: string }[]) {
+  if (grants.length > 200 || grants.some((grant) => !/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/.test(grant.key) || (grant.resourceId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(grant.resourceId)))) return { ok: false as const, reason: "invalid_grants" as const };
+  const unique = [...new Map(grants.map((grant) => [`${grant.key}\u0000${grant.resourceId ?? ""}`, grant])).values()];
+  return database.sql.begin(async (transaction) => {
+    const roles = await transaction`SELECT id FROM portal_roles WHERE id = ${roleId} AND is_system = false FOR UPDATE`;
+    if (roles.length === 0) return { ok: false as const, reason: "not_found_or_system" as const };
+    const keys = [...new Set(unique.map((grant) => grant.key))];
+    const permissions = keys.length ? await transaction`SELECT permission_key FROM portal_permissions WHERE permission_key = ANY(${keys})` : [];
+    if (permissions.length !== keys.length) return { ok: false as const, reason: "unknown_permission" as const };
+    await transaction`DELETE FROM portal_role_permissions WHERE role_id = ${roleId}`;
+    for (const grant of unique) await transaction`INSERT INTO portal_role_permissions (role_id, permission_key, resource_id) VALUES (${roleId}, ${grant.key}, ${grant.resourceId ?? ""})`;
+    await transaction`UPDATE portal_auth_sessions SET revoked_at = now() WHERE user_id IN (SELECT ur.user_id FROM portal_user_roles ur WHERE ur.role_id = ${roleId} UNION SELECT gm.user_id FROM portal_group_roles gr JOIN portal_group_memberships gm ON gm.group_id = gr.group_id WHERE gr.role_id = ${roleId}) AND revoked_at IS NULL`;
+    return { ok: true as const };
+  });
+}
+
+export async function effectivePermissionSources(database: PortalDatabase, userId: string) {
+  const rows = await database.sql`
+    SELECT rp.permission_key, NULLIF(rp.resource_id, '') AS resource_id, r.role_key, r.display_name AS role_name,
+      CASE WHEN direct.user_id IS NOT NULL THEN 'user' ELSE 'group' END AS assignment_type,
+      g.slug AS group_slug, g.name AS group_name
+    FROM portal_role_permissions rp JOIN portal_roles r ON r.id = rp.role_id
+    LEFT JOIN portal_user_roles direct ON direct.role_id = r.id AND direct.user_id = ${userId}
+    LEFT JOIN portal_group_roles gr ON gr.role_id = r.id
+    LEFT JOIN portal_group_memberships gm ON gm.group_id = gr.group_id AND gm.user_id = ${userId}
+    LEFT JOIN portal_groups g ON g.id = gm.group_id
+    WHERE direct.user_id = ${userId} OR gm.user_id = ${userId}
+    ORDER BY rp.permission_key, rp.resource_id, assignment_type, r.role_key, g.slug`;
+  return rows.map((row) => ({ permission: String(row.permission_key), resourceId: row.resource_id ? String(row.resource_id) : null, role: { key: String(row.role_key), name: String(row.role_name) }, source: row.assignment_type === "user" ? { type: "user" as const } : { type: "group" as const, slug: String(row.group_slug), name: String(row.group_name) } }));
 }
 
 export async function listPortalGroups(database: PortalDatabase) {

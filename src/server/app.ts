@@ -3,7 +3,7 @@ import { resolve, sep } from "node:path";
 import { healthModule } from "./modules/health";
 import { PortalError, toApiProblem } from "./errors";
 import type { PortalDatabase } from "./db/database";
-import { assignPortalGroupRoles, assignPortalUserRoles, changePassword, clearSessionCookie, createLocalUser, createPortalGroup, currentUser, hasPermission, issuePasswordReset, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalRoles, login, logout, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, updateLocalUser, updatePortalGroup } from "./auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, changePassword, clearSessionCookie, createLocalUser, createPortalGroup, createPortalRole, currentUser, effectivePermissionSources, hasPermission, issuePasswordReset, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
 
 export interface CreatePortalAppOptions {
   serveClient?: boolean;
@@ -144,7 +144,47 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
     .get("/api/admin/roles", async ({ request, set }) => {
       if (!options.database) throw new PortalError(503, "unavailable", "Portal role storage is unavailable.");
       await requireUserAdministrator(options.database, request);
-      set.headers["cache-control"] = "no-store"; return { roles: await listPortalRoles(options.database) };
+      set.headers["cache-control"] = "no-store"; return { roles: await listPortalRoles(options.database), permissions: await listPortalPermissions(options.database) };
+    })
+    .get("/api/admin/users/:userId/effective-permissions", async ({ request, params, set }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal permission storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.userId)) throw new PortalError(400, "bad_request", "The user identifier is invalid.");
+      const exists = await options.database.sql`SELECT id FROM users WHERE id = ${params.userId}`;
+      if (!exists.length) throw new PortalError(404, "not_found", "The selected user does not exist.");
+      set.headers["cache-control"] = "no-store"; return { grants: await effectivePermissionSources(options.database, params.userId) };
+    })
+    .post("/api/admin/roles", async ({ request, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This role request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal role storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      const input = body as { key?: unknown; name?: unknown };
+      if (typeof input?.key !== "string" || typeof input.name !== "string") throw new PortalError(400, "bad_request", "Enter a role key and display name.");
+      const result = await createPortalRole(options.database, input.key, input.name);
+      if (!result.ok) throw new PortalError(result.reason === "role_exists" ? 409 : 400, result.reason === "role_exists" ? "conflict" : "bad_request", result.reason === "role_exists" ? "That role key is already in use." : "The role key or name does not meet Portal policy.");
+      set.status = 201; set.headers["cache-control"] = "no-store"; return { role: result };
+    })
+    .patch("/api/admin/roles/:roleId", async ({ request, params, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This role request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal role storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.roleId)) throw new PortalError(400, "bad_request", "The role identifier is invalid.");
+      const input = body as { name?: unknown };
+      if (typeof input?.name !== "string") throw new PortalError(400, "bad_request", "Enter a role display name.");
+      const result = await updatePortalRole(options.database, params.roleId, input.name);
+      if (!result.ok) throw new PortalError(result.reason === "not_found_or_system" ? 404 : 400, result.reason === "not_found_or_system" ? "not_found" : "bad_request", result.reason === "not_found_or_system" ? "The custom role does not exist." : "The role name does not meet Portal policy.");
+      set.headers["cache-control"] = "no-store"; return { ok: true };
+    })
+    .put("/api/admin/roles/:roleId/permissions", async ({ request, params, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This permission request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal permission storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.roleId)) throw new PortalError(400, "bad_request", "The role identifier is invalid.");
+      const input = body as { grants?: unknown };
+      if (!Array.isArray(input?.grants) || input.grants.some((grant) => !grant || typeof grant !== "object" || typeof grant.key !== "string" || (grant.resourceId !== undefined && typeof grant.resourceId !== "string"))) throw new PortalError(400, "bad_request", "Select valid permissions and optional resource scopes.");
+      const result = await setPortalRolePermissions(options.database, params.roleId, input.grants as { key: string; resourceId?: string }[]);
+      if (!result.ok) throw new PortalError(result.reason === "not_found_or_system" ? 404 : 400, result.reason === "not_found_or_system" ? "not_found" : "bad_request", result.reason === "not_found_or_system" ? "The custom role does not exist." : result.reason === "unknown_permission" ? "One or more permissions are not registered." : "The permission grant list is invalid.");
+      set.headers["cache-control"] = "no-store"; return { ok: true };
     })
     .post("/api/admin/users", async ({ request, set, body }) => {
       if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This account request did not come from the Portal.");

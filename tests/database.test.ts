@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { expect, test } from "bun:test";
 import { connectPortalDatabase } from "../src/server/db/database";
-import { assignPortalGroupRoles, assignPortalUserRoles, bootstrapAdministrator, createPortalGroup, deleteLocalUser, hashPassword, setPortalGroupMembership, updateLocalUserAccess } from "../src/server/auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, bootstrapAdministrator, createPortalGroup, createPortalRole, deleteLocalUser, effectivePermissionSources, hashPassword, setPortalGroupMembership, setPortalRolePermissions, updateLocalUserAccess } from "../src/server/auth";
 import { createPortalApp } from "../src/server/app";
 
 const adminUrl = process.env.HANIX_PORTAL_TEST_ADMIN_URL;
@@ -40,7 +40,7 @@ if (adminUrl) {
 
       const first = await connectPortalDatabase(options);
       const firstRows = await first.sql`SELECT version FROM portal_schema_journal`;
-      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005"]);
+      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006"]);
       const existingUsers = await first.sql`SELECT username FROM users`;
       expect(existingUsers.map((row) => row.username)).toEqual(["existing-admin"]);
       const promoted = await first.sql`SELECT is_global_admin, must_change FROM users WHERE username = 'existing-admin'`;
@@ -112,7 +112,7 @@ if (adminUrl) {
       expect((await readyApp.handle(new Request("http://portal.test/health"))).status).toBe(503);
       const restarted = await connectPortalDatabase(options);
       const restartedRows = await restarted.sql`SELECT count(*)::int AS count FROM portal_schema_journal`;
-      expect(restartedRows[0]?.count).toBe(5);
+      expect(restartedRows[0]?.count).toBe(6);
       await restarted.close();
     } finally {
       const cleanup = postgres(adminUrl);
@@ -329,26 +329,44 @@ if (adminUrl) {
       expect(groupB.ok).toBe(true);
       if (!groupA.ok || !groupB.ok) throw new Error("Group fixture creation failed.");
       expect((await createPortalGroup(database, "Engineering Team")).reason).toBe("group_exists");
+      const customRole = await createPortalRole(database, "notes-reader", "Notes Reader");
+      expect(customRole.ok).toBe(true);
+      if (!customRole.ok) throw new Error("Custom role fixture creation failed.");
+      expect((await setPortalRolePermissions(database, customRole.id, [{ key: "application.read", resourceId: "notes" }])).ok).toBe(true);
+      expect((await setPortalRolePermissions(database, customRole.id, [{ key: "application.future" }])).reason).toBe("unknown_permission");
       expect((await setPortalGroupMembership(database, groupA.group.id, member.id, true)).ok).toBe(true);
       expect((await setPortalGroupMembership(database, groupB.group.id, member.id, true)).ok).toBe(true);
       expect((await setPortalGroupMembership(database, "999999", member.id, true)).reason).toBe("not_found");
       expect((await assignPortalUserRoles(database, member.id, ["viewer"])).ok).toBe(true);
       const memberLogin = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
       const memberCookie = memberLogin.headers.get("set-cookie")!.split(";")[0]!;
-      expect((await assignPortalGroupRoles(database, groupA.group.id, ["operator"])).ok).toBe(true);
+      expect((await assignPortalGroupRoles(database, groupA.group.id, ["operator", "notes-reader"])).ok).toBe(true);
       expect((await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: memberCookie } }))).status).toBe(401);
       expect((await assignPortalGroupRoles(database, groupB.group.id, ["missing-role"])).reason).toBe("unknown_role");
       const userList = await app.handle(new Request("http://portal.test/api/admin/users", { headers: { cookie } }));
       const users = (await userList.json()).users as { id: string; roles: string[] }[];
-      expect(users.find((user) => user.id === member.id)?.roles).toEqual(["operator", "viewer"]);
+      expect(users.find((user) => user.id === member.id)?.roles).toEqual(["notes-reader", "operator", "viewer"]);
+      await database.sql`UPDATE users SET must_change = false WHERE id = ${member.id}`;
+      const memberAfterAssignment = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
+      const memberSessionCookie = memberAfterAssignment.headers.get("set-cookie")!.split(";")[0]!;
+      const effectiveSession = await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: memberSessionCookie } }));
+      const effectivePermissions = (await effectiveSession.json()).session.permissions as string[];
+      expect(effectivePermissions).toContain("application:notes.read");
+      expect(effectivePermissions).not.toContain("application:forgejo.read");
+      expect((await effectivePermissionSources(database, member.id)).some((grant) => grant.permission === "application.read" && grant.resourceId === "notes" && grant.source.type === "group" && grant.source.slug === "engineering-team")).toBe(true);
       const groupList = await app.handle(new Request("http://portal.test/api/admin/groups", { headers: { cookie } }));
       const groups = (await groupList.json()).groups as { id: string; memberCount: number; roles: string[] }[];
-      expect(groups.find((group) => group.id === groupA.group.id)).toMatchObject({ memberCount: 1, roles: ["operator"] });
+      expect(groups.find((group) => group.id === groupA.group.id)).toMatchObject({ memberCount: 1, roles: ["notes-reader", "operator"] });
       const rolesList = await app.handle(new Request("http://portal.test/api/admin/roles", { headers: { cookie } }));
-      expect((await rolesList.json()).roles.map((role: { key: string }) => role.key)).toEqual(["operator", "viewer"]);
+      const roleData = await rolesList.json();
+      expect(roleData.roles.map((role: { key: string }) => role.key)).toEqual(["notes-reader", "operator", "viewer"]);
+      expect(roleData.roles.find((role: { key: string }) => role.key === "notes-reader").permissions).toEqual([{ key: "application.read", resourceId: "notes" }]);
+      const effectiveSources = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/effective-permissions`, { headers: { cookie } }));
+      expect((await effectiveSources.json()).grants.length).toBeGreaterThan(0);
       const unauthorizedLogin = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
       const unauthorized = await app.handle(new Request("http://portal.test/api/admin/groups", { headers: { cookie: unauthorizedLogin.headers.get("set-cookie")!.split(";")[0]! } }));
       expect(unauthorized.status).toBe(403);
+      expect((await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/effective-permissions`, { headers: { cookie: unauthorizedLogin.headers.get("set-cookie")!.split(";")[0]! } }))).status).toBe(403);
       const badRole = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/roles`, { method: "PUT", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ roles: ["missing-role"] }) }));
       expect(badRole.status).toBe(400);
       await database.close();

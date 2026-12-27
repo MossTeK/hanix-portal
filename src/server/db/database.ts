@@ -128,6 +128,41 @@ const migrations: { version: string; name: string; statements: string[] }[] = [
         ON CONFLICT DO NOTHING`,
     ],
   },
+  {
+    version: "0006",
+    name: "permission catalog and role grants",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS portal_permissions (
+        permission_key text PRIMARY KEY CHECK (permission_key ~ '^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$'),
+        resource_type text NOT NULL CHECK (resource_type ~ '^[a-z][a-z0-9_-]*$'),
+        action text NOT NULL CHECK (action ~ '^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$'),
+        description text NOT NULL DEFAULT '',
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS portal_role_permissions (
+        role_id bigint NOT NULL REFERENCES portal_roles(id) ON DELETE CASCADE,
+        permission_key text NOT NULL REFERENCES portal_permissions(permission_key) ON DELETE RESTRICT,
+        resource_id text NOT NULL DEFAULT '',
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (role_id, permission_key, resource_id),
+        CHECK (length(resource_id) <= 128)
+      )`,
+      "CREATE INDEX IF NOT EXISTS portal_role_permissions_permission_idx ON portal_role_permissions (permission_key, resource_id)",
+      `INSERT INTO portal_permissions (permission_key, resource_type, action, description) VALUES
+        ('identity.users.read', 'identity', 'users.read', 'View and manage Portal accounts'),
+        ('workspace.read', 'workspace', 'read', 'View assigned workspaces'),
+        ('application.read', 'application', 'read', 'View assigned applications'),
+        ('infrastructure.read', 'infrastructure', 'read', 'View infrastructure status'),
+        ('portal.groups.manage', 'portal', 'groups.manage', 'Manage Portal groups'),
+        ('portal.roles.manage', 'portal', 'roles.manage', 'Manage Portal roles and grants')
+        ON CONFLICT (permission_key) DO NOTHING`,
+      `INSERT INTO portal_role_permissions (role_id, permission_key)
+        SELECT r.id, p.permission_key FROM portal_roles r CROSS JOIN portal_permissions p
+        WHERE (r.role_key = 'viewer' AND p.permission_key IN ('workspace.read', 'application.read'))
+           OR (r.role_key = 'operator' AND p.permission_key IN ('workspace.read', 'application.read', 'infrastructure.read'))
+        ON CONFLICT DO NOTHING`,
+    ],
+  },
 ];
 
 export async function connectPortalDatabase(options: DatabaseOptions): Promise<PortalDatabase> {
