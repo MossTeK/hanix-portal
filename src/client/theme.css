@@ -168,6 +168,21 @@ button.connection-state { cursor: pointer; }
 .session-list li div { display: grid; gap: 4px; min-width: 0; }
 .session-list span { color: var(--muted); font-size: 12px; }
 .reset-token { display: block; overflow-wrap: anywhere; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--page); color: var(--text); user-select: all; }
+.admin-governance { display: grid; gap: 18px; width: min(100%, 1320px); margin: 36px auto 0; padding-top: 24px; border-top: 1px solid var(--border); }
+.governance-tabs { display: flex; flex-wrap: wrap; gap: 7px; }
+.governance-tab { min-height: 38px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.governance-tab.is-active { background: var(--surface-raised); color: var(--text); border-color: var(--text); }
+.governance-panel { display: grid; gap: 17px; }
+.governance-panel h4 { margin: 0 0 10px; font-size: 15px; }
+.governance-create { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 11px; }
+.governance-create label, .governance-select { display: grid; gap: 6px; min-width: 165px; color: var(--muted); font-size: 12px; }
+.governance-create input, .governance-create select, .governance-select select, .admin-table input:not([type=checkbox]) { min-height: 39px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--text); }
+.governance-select { max-width: 360px; }
+.governance-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.admin-choice-list { display: grid; gap: 4px; max-height: 340px; overflow: auto; padding: 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+.admin-choice-list .admin-checkbox { display: flex; align-items: center; gap: 9px; min-height: 34px; color: var(--text); }
+.governance-panel .admin-table th span { display: block; margin-top: 4px; }
+.governance-panel .admin-table input:not([type=checkbox]) { width: 170px; }
 .mobile-menu-button, .mobile-bottom-nav, .mobile-scrim { display: none; }
 .is-collapsed .sidebar-user-content { padding-top: 18px; }
 .auth-page { display: grid; place-items: center; min-height: 100vh; padding: 24px; background: var(--page); }
@@ -221,5 +236,9 @@ button.connection-state { cursor: pointer; }
   .account-menu { bottom: 68px; left: 10px; }
   .identity-users-heading { align-items: flex-start; flex-direction: column; }
   .identity-users-heading .button { align-self: stretch; }
+  .governance-columns { grid-template-columns: minmax(0, 1fr); }
+  .governance-create { align-items: stretch; flex-direction: column; }
+  .governance-create label { min-width: 0; }
+  .governance-create > .button { align-self: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }

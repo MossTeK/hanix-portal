@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { Button } from "./button";
 import { AdminUsersPanel } from "./admin-users";
+import { AdminGovernancePanel } from "./admin-governance";
 import { canSeeAdministration } from "./permissions";
 import { StatePanel, type StateKind } from "./state-panel";
 import type { PortalApplication, PortalSession, PortalWorkspace } from "./types";
@@ -381,7 +382,7 @@ export function PortalShell({
             ) : destination.kind === "admin" && !hasAdmin ? (
               <StatePanel kind="denied" title="Administration is restricted" detail="Your account does not have permission to open this area." action={{ label: "Return to Home", onClick: () => setDestination({ kind: "home" }) }} />
             ) : destination.kind === "admin" ? (
-              destination.page === "Identity & Access" ? <AdminUsersPanel /> :
+              destination.page === "Identity & Access" ? <><AdminUsersPanel /><AdminGovernancePanel /></> :
               <section className="page-heading">
                 <div>
                   <p className="eyebrow">ADMINISTRATION</p>

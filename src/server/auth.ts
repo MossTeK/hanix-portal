@@ -372,7 +372,7 @@ export async function revokeLocalUserSession(database: PortalDatabase, userId: s
 }
 
 export interface PortalRoleRecord { id: string; key: string; name: string; isSystem: boolean; permissions: { key: string; resourceId: string | null }[] }
-export interface PortalGroupRecord { id: string; slug: string; name: string; description: string; memberCount: number; roles: string[] }
+export interface PortalGroupRecord { id: string; slug: string; name: string; description: string; memberCount: number; members: string[]; roles: string[] }
 
 export async function listPortalRoles(database: PortalDatabase) {
   const rows = await database.sql`SELECT id, role_key, display_name, is_system,
@@ -484,11 +484,12 @@ export async function listPortalGroups(database: PortalDatabase) {
   const rows = await database.sql`
     SELECT g.id, g.slug, g.name, g.description,
       (SELECT count(*)::int FROM portal_group_memberships gm WHERE gm.group_id = g.id) AS member_count,
+      ARRAY(SELECT gm.user_id::text FROM portal_group_memberships gm WHERE gm.group_id = g.id ORDER BY gm.user_id) AS member_ids,
       ARRAY(SELECT r.role_key FROM portal_group_roles gr JOIN portal_roles r ON r.id = gr.role_id WHERE gr.group_id = g.id ORDER BY r.role_key) AS role_keys
     FROM portal_groups g ORDER BY lower(g.name), g.id`;
   return rows.map((row) => ({
     id: String(row.id), slug: String(row.slug), name: String(row.name), description: String(row.description),
-    memberCount: Number(row.member_count), roles: Array.isArray(row.role_keys) ? row.role_keys.map(String) : [],
+    memberCount: Number(row.member_count), members: Array.isArray(row.member_ids) ? row.member_ids.map(String) : [], roles: Array.isArray(row.role_keys) ? row.role_keys.map(String) : [],
   } satisfies PortalGroupRecord));
 }
 
@@ -504,7 +505,7 @@ export async function createPortalGroup(database: PortalDatabase, nameInput: str
   if (!values || description.length > 500) return { ok: false as const, reason: "invalid_group" as const };
   const rows = await database.sql`INSERT INTO portal_groups (slug, name, description) VALUES (${values.slug}, ${values.name}, ${description}) ON CONFLICT DO NOTHING RETURNING id, slug, name, description`;
   if (rows.length === 0) return { ok: false as const, reason: "group_exists" as const };
-  return { ok: true as const, group: { id: String(rows[0]!.id), slug: String(rows[0]!.slug), name: String(rows[0]!.name), description: String(rows[0]!.description), memberCount: 0, roles: [] } satisfies PortalGroupRecord };
+  return { ok: true as const, group: { id: String(rows[0]!.id), slug: String(rows[0]!.slug), name: String(rows[0]!.name), description: String(rows[0]!.description), memberCount: 0, members: [], roles: [] } satisfies PortalGroupRecord };
 }
 
 export async function updatePortalGroup(database: PortalDatabase, groupId: string, nameInput: string, descriptionInput = "") {

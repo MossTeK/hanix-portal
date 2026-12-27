@@ -5,6 +5,7 @@ interface LocalUser {
   id: string;
   username: string;
   role: string;
+  roles: string[];
   enabled: boolean;
   mustChange: boolean;
   isGlobalAdmin: boolean;
@@ -20,7 +21,8 @@ interface UserSession {
   current: boolean;
 }
 
-interface ApiResult<T> { detail?: string; users?: LocalUser[]; user?: LocalUser; sessions?: UserSession[]; token?: string; expiresInSeconds?: number }
+interface PortalRole { key: string; name: string; isSystem: boolean }
+interface ApiResult<T> { detail?: string; users?: LocalUser[]; user?: LocalUser; sessions?: UserSession[]; token?: string; roles?: PortalRole[]; expiresInSeconds?: number }
 
 async function api<T>(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, credentials: "same-origin", headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...init?.headers } });
@@ -47,6 +49,9 @@ function trapModalKeys(event: KeyboardEvent<HTMLElement>, close: () => void) {
 export function AdminUsersPanel() {
   const [users, setUsers] = useState<LocalUser[]>([]);
   const [sessions, setSessions] = useState<{ user: LocalUser; values: UserSession[] } | null>(null);
+  const [roleEditing, setRoleEditing] = useState<LocalUser | null>(null);
+  const [roles, setRoles] = useState<PortalRole[]>([]);
+  const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [editing, setEditing] = useState<LocalUser | null>(null);
   const [creating, setCreating] = useState(false);
   const [resetToken, setResetToken] = useState<{ username: string; token: string } | null>(null);
@@ -56,7 +61,10 @@ export function AdminUsersPanel() {
 
   async function loadUsers() {
     setError("");
-    try { setUsers((await api<LocalUser[]>("/api/admin/users")).users ?? []); }
+    try {
+      const [userResult, roleResult] = await Promise.all([api<LocalUser[]>("/api/admin/users"), api<PortalRole[]>("/api/admin/roles")]);
+      setUsers(userResult.users ?? []); setRoles(roleResult.roles ?? []);
+    }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Could not load local accounts."); }
   }
 
@@ -116,6 +124,16 @@ export function AdminUsersPanel() {
     finally { setBusy(false); }
   }
 
+  async function saveRoles() {
+    if (!roleEditing) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/api/admin/users/${roleEditing.id}/roles`, { method: "PUT", body: JSON.stringify({ roles: selectedRoles }) });
+      setRoleEditing(null); setNotice("Role assignments saved; the user's active sessions were revoked."); await loadUsers();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not save role assignments."); }
+    finally { setBusy(false); }
+  }
+
   return <section className="identity-users" aria-labelledby="local-users-title">
     <header className="identity-users-heading">
       <div><p className="eyebrow">IDENTITY & ACCESS</p><h3 id="local-users-title">Local users</h3><p className="muted-copy">Manage Portal accounts, initial passwords, access state and active sessions.</p></div>
@@ -127,11 +145,12 @@ export function AdminUsersPanel() {
       <thead><tr><th scope="col">Username</th><th scope="col">Role</th><th scope="col">State</th><th scope="col">Last sign in</th><th scope="col">Actions</th></tr></thead>
       <tbody>{users.map((user) => <tr key={user.id}>
         <th scope="row">{user.username}{user.isGlobalAdmin && <span className="user-badge">Global Administrator</span>}{user.mustChange && <span className="user-badge">Password setup required</span>}</th>
-        <td>{user.isGlobalAdmin ? "Administrator" : user.role}</td>
+        <td>{user.isGlobalAdmin ? "Administrator" : (user.roles?.length ? user.roles.join(", ") : "No roles")}</td>
         <td><span className={`user-state${user.enabled ? " is-enabled" : ""}`}>{user.enabled ? "Enabled" : "Disabled"}</span></td>
         <td>{dateLabel(user.lastLoginAt)}</td>
         <td><div className="user-actions">
           <Button intent="quiet" size="sm" onClick={() => { setError(""); setEditing(user); }}>Edit</Button>
+          {!user.isGlobalAdmin && <Button intent="quiet" size="sm" onClick={() => { setError(""); setSelectedRoles(user.roles ?? []); setRoleEditing(user); }}>Roles</Button>}
           <Button intent="quiet" size="sm" disabled={busy} onClick={() => void issueReset(user)}>Reset password</Button>
           <Button intent="quiet" size="sm" disabled={busy} onClick={() => void openSessions(user)}>Sessions</Button>
         </div></td>
@@ -157,6 +176,14 @@ export function AdminUsersPanel() {
       {error && <p className="admin-message is-error" role="alert">{error}</p>}
       <div className="admin-dialog-actions"><Button intent="quiet" type="button" onClick={() => setEditing(null)}>Cancel</Button><Button intent="primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save changes"}</Button></div>
     </form></div>}
+
+    {roleEditing && <div className="admin-dialog-scrim"><section className="admin-dialog" role="dialog" aria-modal="true" aria-labelledby="user-roles-title" tabIndex={-1} onKeyDown={(event) => trapModalKeys(event, () => setRoleEditing(null))}>
+      <h3 id="user-roles-title">Roles · {roleEditing.username}</h3>
+      <p className="muted-copy">Role grants combine with group roles. An empty selection denies role-based permissions.</p>
+      <div className="admin-choice-list">{roles.map((role) => <label className="admin-checkbox" key={role.key}><input type="checkbox" checked={selectedRoles.includes(role.key)} onChange={(event) => setSelectedRoles((current) => event.target.checked ? [...new Set([...current, role.key])] : current.filter((key) => key !== role.key))} />{role.name} <span className="muted-copy">{role.key}</span></label>)}</div>
+      {error && <p className="admin-message is-error" role="alert">{error}</p>}
+      <div className="admin-dialog-actions"><Button intent="quiet" onClick={() => setRoleEditing(null)}>Cancel</Button><Button intent="primary" disabled={busy} onClick={() => void saveRoles()}>{busy ? "Saving…" : "Save roles"}</Button></div>
+    </section></div>}
 
     {sessions && <div className="admin-dialog-scrim"><section className="admin-dialog" role="dialog" aria-modal="true" aria-labelledby="sessions-title" tabIndex={-1} onKeyDown={(event) => trapModalKeys(event, () => setSessions(null))}>
       <h3 id="sessions-title">Sessions · {sessions.user.username}</h3>
