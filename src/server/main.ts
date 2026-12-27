@@ -14,9 +14,15 @@ if (config.oidc) {
     oidc = await PortalOidcClient.discover({ ...config.oidc, clientSecret });
     console.info("Portal Authentik OIDC provider discovery succeeded.");
   } catch (error) {
+    const response = error instanceof Error && error.cause instanceof Response
+      ? error.cause
+      : undefined;
+    const responseDetail = response
+      ? ` HTTP ${response.status} from ${new URL(response.url).origin}${new URL(response.url).pathname}`
+      : "";
     const detail = error instanceof Error
-      ? `${error.name}: ${error.message.replaceAll(clientSecret, "[redacted]")}`
-      : "Unknown discovery error";
+      ? `${error.name}${"code" in error && typeof error.code === "string" ? ` (${error.code})` : ""}: ${error.message.replaceAll(clientSecret, "[redacted]")}${responseDetail}`
+      : `Unknown discovery error${responseDetail}`;
     console.error(`Portal Authentik OIDC is unavailable; local sign-in remains enabled. ${detail}`);
   }
 }
