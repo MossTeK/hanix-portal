@@ -2,35 +2,16 @@ import { createPortalApp } from "./app";
 import { readRuntimeConfig } from "./config";
 import { connectPortalDatabase, type PortalDatabase } from "./db/database";
 import { bootstrapAdministrator } from "./auth";
-import { PortalOidcClient } from "./oidc";
+import { PortalOidcClient, RetryingPortalOidcProvider } from "./oidc";
 import { ControllerApplicationDirectory } from "./application-directory";
 
 const config = readRuntimeConfig(process.env);
-let oidc: PortalOidcClient | undefined;
+let oidc: RetryingPortalOidcProvider | undefined;
 if (config.oidc) {
-  let clientSecret = "";
-  for (let attempt = 1; attempt <= 12 && !oidc; attempt += 1) {
-    try {
-      clientSecret = (await Bun.file(config.oidc.clientSecretFile).text()).trim();
-      oidc = await PortalOidcClient.discover({ ...config.oidc, clientSecret });
-      console.info("Portal Authentik OIDC provider discovery succeeded.");
-    } catch (error) {
-      const response = error instanceof Error && error.cause instanceof Response
-        ? error.cause
-        : undefined;
-      const responseDetail = response
-        ? ` HTTP ${response.status} from ${new URL(response.url).origin}${new URL(response.url).pathname}`
-        : "";
-      const detail = error instanceof Error
-        ? `${error.name}${"code" in error && typeof error.code === "string" ? ` (${error.code})` : ""}: ${error.message.replaceAll(clientSecret, "[redacted]")}${responseDetail}`
-        : `Unknown discovery error${responseDetail}`;
-      console.error(`Portal Authentik OIDC discovery attempt ${attempt}/12 failed. ${detail}`);
-      if (attempt < 12) await Bun.sleep(Math.min(1_000 * 2 ** (attempt - 1), 8_000));
-    }
-  }
-  if (!oidc) {
-    console.error("Portal Authentik OIDC is unavailable; local sign-in remains enabled.");
-  }
+  oidc = new RetryingPortalOidcProvider(config.oidc.issuer, config.oidc.redirectUri, async () => {
+    const clientSecret = (await Bun.file(config.oidc!.clientSecretFile).text()).trim();
+    return PortalOidcClient.discover({ ...config.oidc!, clientSecret });
+  });
 }
 let database: PortalDatabase | undefined;
 if (config.mode === "production") {

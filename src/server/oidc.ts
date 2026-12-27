@@ -20,7 +20,21 @@ export interface VerifiedOidcIdentity {
   claims: { preferred_username?: unknown; name?: unknown; groups?: unknown };
 }
 
-export class PortalOidcClient {
+export interface PortalOidcFlow {
+  readonly issuer: string;
+  begin(): Promise<OidcTransaction>;
+  finish(currentUrl: URL, transaction: Pick<OidcTransaction, "state" | "nonce" | "codeVerifier">): Promise<VerifiedOidcIdentity>;
+  callbackUrl(request: Request): URL;
+}
+
+export class PortalOidcUnavailableError extends Error {
+  constructor() {
+    super("Authentik sign-in is temporarily unavailable. Try again shortly.");
+    this.name = "PortalOidcUnavailableError";
+  }
+}
+
+export class PortalOidcClient implements PortalOidcFlow {
   private constructor(
     private readonly settings: OidcSettings,
     private readonly configuration: oidc.Configuration,
@@ -100,5 +114,56 @@ export class PortalOidcClient {
     const callback = new URL(this.settings.redirectUri);
     callback.search = current.search;
     return callback;
+  }
+}
+
+export class RetryingPortalOidcProvider implements PortalOidcFlow {
+  private client: PortalOidcFlow | undefined;
+  private discovery: Promise<PortalOidcFlow> | undefined;
+  private retryAfter = 0;
+
+  constructor(
+    readonly issuer: string,
+    private readonly redirectUri: string,
+    private readonly discover: () => Promise<PortalOidcFlow>,
+    private readonly retryDelayMs = 5_000,
+  ) {}
+
+  async begin() {
+    return (await this.current()).begin();
+  }
+
+  async finish(currentUrl: URL, transaction: Pick<OidcTransaction, "state" | "nonce" | "codeVerifier">) {
+    return (await this.current()).finish(currentUrl, transaction);
+  }
+
+  callbackUrl(request: Request) {
+    const callback = new URL(this.redirectUri);
+    callback.search = new URL(request.url).search;
+    return callback;
+  }
+
+  private async current(): Promise<PortalOidcFlow> {
+    if (this.client) return this.client;
+    if (this.discovery) return this.discovery;
+    if (Date.now() < this.retryAfter) throw new PortalOidcUnavailableError();
+
+    const discovery = Promise.resolve()
+      .then(() => this.discover())
+      .then((client) => {
+        this.client = client;
+        this.retryAfter = 0;
+        return client;
+      })
+      .catch(() => {
+        this.retryAfter = Date.now() + this.retryDelayMs;
+        throw new PortalOidcUnavailableError();
+      });
+    this.discovery = discovery;
+    try {
+      return await discovery;
+    } finally {
+      if (this.discovery === discovery) this.discovery = undefined;
+    }
   }
 }

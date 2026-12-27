@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createPortalApp } from "../src/server/app";
 import { readRuntimeConfig } from "../src/server/config";
 import { PortalError, toApiProblem } from "../src/server/errors";
+import { RetryingPortalOidcProvider } from "../src/server/oidc";
 
 describe("Portal HTTP boundary", () => {
   const app = createPortalApp();
@@ -60,6 +61,37 @@ describe("Portal HTTP boundary", () => {
     expect(callback.headers.get("location")).toBe("https://hanix.mossmsp.com/?auth=failed");
     expect(callback.headers.getSetCookie()).toHaveLength(3);
     expect(callback.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("retries Authentik discovery after a temporary provider outage", async () => {
+    let discoveries = 0;
+    const authorizationUrl = "https://auth.example.test/authorize?client_id=portal";
+    const flow = {
+      issuer: "https://auth.example.test/",
+      begin: async () => ({ state: "recovered-state", nonce: "recovered-nonce", codeVerifier: "recovered-verifier", authorizationUrl }),
+      finish: async () => ({ issuer: "https://auth.example.test/", subject: "subject", claims: {} }),
+      callbackUrl: (request: Request) => new URL(`https://hanix.mossmsp.com/api/oidc/callback${new URL(request.url).search}`),
+    };
+    const provider = new RetryingPortalOidcProvider(
+      flow.issuer,
+      "https://hanix.mossmsp.com/api/oidc/callback",
+      async () => {
+        discoveries += 1;
+        if (discoveries === 1) throw new Error("temporary provider outage");
+        return flow;
+      },
+      0,
+    );
+    const enabled = createPortalApp({ oidc: provider });
+
+    const unavailable = await enabled.handle(new Request("https://hanix.mossmsp.com/api/auth/oidc/start"));
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ code: "unavailable", retryable: true });
+
+    const recovered = await enabled.handle(new Request("https://hanix.mossmsp.com/api/auth/oidc/start"));
+    expect(recovered.status).toBe(303);
+    expect(recovered.headers.get("location")).toBe(authorizationUrl);
+    expect(discoveries).toBe(2);
   });
 
   test("fails closed and clears transaction cookies when OIDC rejects callback state", async () => {

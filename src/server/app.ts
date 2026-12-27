@@ -3,7 +3,7 @@ import { resolve, sep } from "node:path";
 import { healthModule } from "./modules/health";
 import { PortalError, toApiProblem } from "./errors";
 import type { PortalDatabase } from "./db/database";
-import type { OidcTransaction, VerifiedOidcIdentity } from "./oidc";
+import { PortalOidcUnavailableError, type PortalOidcFlow } from "./oidc";
 import type { ApplicationDirectoryProvider } from "./application-directory";
 import { assignPortalGroupRoles, assignPortalUserRoles, authenticateExternalIdentity, canUserAccessApplication, changePassword, clearSessionCookie, createExternalGroupMapping, createLocalUser, createPortalGroup, createPortalRole, currentUser, deleteExternalGroupMapping, effectivePermissionSources, hasPermission, issuePasswordReset, listApplicationGrants, listExternalGroupMappings, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, replaceApplicationGrants, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
 import { createUserWorkspace, deleteUserWorkspace, duplicateUserWorkspace, getWorkspaceState, reorderUserWorkspaces, selectUserWorkspace, updateUserWorkspace } from "./workspaces";
@@ -14,13 +14,6 @@ export interface CreatePortalAppOptions {
   database?: PortalDatabase;
   oidc?: PortalOidcFlow;
   appDirectory?: ApplicationDirectoryProvider;
-}
-
-export interface PortalOidcFlow {
-  readonly issuer: string;
-  begin(): Promise<OidcTransaction>;
-  finish(currentUrl: URL, transaction: Pick<OidcTransaction, "state" | "nonce" | "codeVerifier">): Promise<VerifiedOidcIdentity>;
-  callbackUrl(request: Request): URL;
 }
 
 function validUserId(value: string) {
@@ -88,7 +81,15 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
     .get("/api/auth/oidc/start", async ({ request }) => {
       if (!options.oidc) throw new PortalError(404, "not_found", "Authentik sign-in is not enabled for this Portal.");
       if (!requestIsSecure(request)) throw new PortalError(400, "bad_request", "Authentik sign-in requires the public HTTPS Portal route.");
-      const transaction = await options.oidc.begin();
+      let transaction;
+      try {
+        transaction = await options.oidc.begin();
+      } catch (error) {
+        if (error instanceof PortalOidcUnavailableError) {
+          throw new PortalError(503, "unavailable", error.message, true);
+        }
+        throw error;
+      }
       return portalRedirect(transaction.authorizationUrl, [
         oidcTransactionCookie(oidcCookieNames[0], transaction.state, true),
         oidcTransactionCookie(oidcCookieNames[1], transaction.nonce, true),
