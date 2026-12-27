@@ -3,7 +3,7 @@ import { resolve, sep } from "node:path";
 import { healthModule } from "./modules/health";
 import { PortalError, toApiProblem } from "./errors";
 import type { PortalDatabase } from "./db/database";
-import { assignPortalGroupRoles, assignPortalUserRoles, changePassword, clearSessionCookie, createLocalUser, createPortalGroup, createPortalRole, currentUser, effectivePermissionSources, hasPermission, issuePasswordReset, listApplicationGrants, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, replaceApplicationGrants, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, canUserAccessApplication, changePassword, clearSessionCookie, createLocalUser, createPortalGroup, createPortalRole, currentUser, effectivePermissionSources, hasPermission, issuePasswordReset, listApplicationGrants, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, replaceApplicationGrants, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
 
 export interface CreatePortalAppOptions {
   serveClient?: boolean;
@@ -75,6 +75,18 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
         workspaces: [],
       };
     }, { detail: { summary: "Authenticated Portal bootstrap" } })
+    .get("/api/applications/:applicationId/authorize", async ({ request, set, params, query }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal application authorization is unavailable.");
+      const user = await currentUser(options.database, request);
+      if (!user) throw new PortalError(401, "unauthorized", "Sign in to access this application.");
+      if (user.mustChange) throw new PortalError(403, "forbidden", "Change the temporary password before opening applications.");
+      if (!/^[a-z][a-z0-9-]{1,62}$/.test(params.applicationId)) throw new PortalError(404, "not_found", "This application is not available.");
+      const capability = query.capability ?? "access";
+      if (capability !== "access" && capability !== "lifecycle") throw new PortalError(400, "bad_request", "The requested application capability is invalid.");
+      if (!await canUserAccessApplication(options.database, user, params.applicationId, capability)) throw new PortalError(403, "forbidden", "You do not have this application capability.");
+      set.headers["cache-control"] = "no-store";
+      return { applicationId: params.applicationId, capability, allowed: true };
+    }, { detail: { summary: "Authorize an application access or lifecycle request" } })
     .get("/api/admin/users", async ({ request, set }) => {
       if (!options.database) throw new PortalError(503, "unavailable", "Portal account storage is unavailable.");
       await requireUserAdministrator(options.database, request);

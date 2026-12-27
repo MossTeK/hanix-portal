@@ -339,6 +339,7 @@ if (adminUrl) {
       expect((await setPortalGroupMembership(database, groupB.group.id, member.id, true)).ok).toBe(true);
       expect((await setPortalGroupMembership(database, "999999", member.id, true)).reason).toBe("not_found");
       expect((await assignPortalUserRoles(database, member.id, ["viewer"])).ok).toBe(true);
+      await database.sql`UPDATE users SET must_change = false WHERE id = ${member.id}`;
       const memberLogin = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
       const memberCookie = memberLogin.headers.get("set-cookie")!.split(";")[0]!;
       expect((await assignPortalGroupRoles(database, groupA.group.id, ["operator", "notes-reader"])).ok).toBe(true);
@@ -358,10 +359,15 @@ if (adminUrl) {
       const memberPermissionUser = (await currentUser(database, new Request("http://portal.test", { headers: { cookie: memberCurrentCookie } })))!;
       expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "access")).toBe(true);
       expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "lifecycle")).toBe(true);
+      const allowedRoute = await app.handle(new Request("http://portal.test/api/applications/notes/authorize", { headers: { cookie: memberCurrentCookie } }));
+      expect(allowedRoute.status).toBe(200);
+      expect(allowedRoute.headers.get("cache-control")).toBe("no-store");
       const accessOnlyLogin = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "app-access-only", password: "a-second-member-password" }) }));
       const accessOnlyUser = (await currentUser(database, new Request("http://portal.test", { headers: { cookie: accessOnlyLogin.headers.get("set-cookie")!.split(";")[0]! } })))!;
       expect(await canUserAccessApplication(database, accessOnlyUser, "notes", "access")).toBe(true);
       expect(await canUserAccessApplication(database, accessOnlyUser, "notes", "lifecycle")).toBe(false);
+      expect((await app.handle(new Request("http://portal.test/api/applications/notes/authorize?capability=lifecycle", { headers: { cookie: accessOnlyLogin.headers.get("set-cookie")!.split(";")[0]! } }))).status).toBe(403);
+      expect((await app.handle(new Request("http://portal.test/api/applications/notes/authorize"))).status).toBe(401);
       expect(await canUserAccessApplication(database, adminUser, "notes", "access")).toBe(true);
       expect(await canUserAccessApplication(database, accessOnlyUser, "forgejo", "access")).toBe(false);
       const grantList = await app.handle(new Request("http://portal.test/api/admin/applications/notes/grants", { headers: { cookie } }));
@@ -374,10 +380,10 @@ if (adminUrl) {
       expect(revokeGrant.status).toBe(200);
       expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "access")).toBe(false);
       expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "lifecycle")).toBe(false);
+      expect((await app.handle(new Request("http://portal.test/api/applications/notes/authorize", { headers: { cookie: memberCurrentCookie } }))).status).toBe(403);
       const userList = await app.handle(new Request("http://portal.test/api/admin/users", { headers: { cookie } }));
       const users = (await userList.json()).users as { id: string; roles: string[] }[];
       expect(users.find((user) => user.id === member.id)?.roles).toEqual(["notes-reader", "operator", "viewer"]);
-      await database.sql`UPDATE users SET must_change = false WHERE id = ${member.id}`;
       const memberAfterAssignment = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
       const memberSessionCookie = memberAfterAssignment.headers.get("set-cookie")!.split(";")[0]!;
       const effectiveSession = await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: memberSessionCookie } }));
