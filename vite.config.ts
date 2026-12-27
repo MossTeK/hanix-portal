@@ -15,6 +15,9 @@ export default defineConfig({
     VitePWA({
       registerType: "prompt",
       injectRegister: "auto",
+      workbox: {
+        navigateFallbackDenylist: [/^\/api(?:\/|$)/],
+      },
       manifest: {
         name: "HaNix Portal",
         short_name: "HaNix",
