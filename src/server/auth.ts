@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import type { TransactionSql } from "postgres";
 import type { PortalDatabase } from "./db/database";
 
 function scryptAsync(password: string, salt: Buffer, length: number, options: { N: number; r: number; p: number; maxmem: number }) {
@@ -9,11 +10,14 @@ function scryptAsync(password: string, salt: Buffer, length: number, options: { 
 const sessionLifetimeMs = 8 * 60 * 60 * 1000;
 const cookieName = "hanix_portal_session";
 const passwordMinimum = 12;
+const globalAdminStateLock = "hanix-portal-global-admin-state";
 
 export interface AuthUser {
   id: string;
+  sessionId: string;
   username: string;
   displayName: string;
+  roles: string[];
   mustChange: boolean;
   isGlobalAdmin: boolean;
   permissions: string[];
@@ -74,28 +78,60 @@ function safeEqualText(left: string, right: string) {
   return timingSafeEqual(leftHash, rightHash);
 }
 
-function permissionsFor(user: { is_global_admin: boolean; role: string }) {
-  if (user.is_global_admin) return ["portal.admin", "infrastructure.read", "workspace.read", "application.read", "identity.manage", "settings.manage"];
-  if (user.role === "operator") return ["infrastructure.read", "workspace.read", "application.read"];
-  return ["workspace.read", "application.read"];
+function permissionsFor(user: { is_global_admin: boolean; role: string; role_keys?: string[] }) {
+  // This marker keeps the client view in sync; authorization uses the
+  // persisted global-admin flag, so new permissions need no catalog update.
+  if (user.is_global_admin) return ["*"];
+  const roles = new Set([user.role, ...(user.role_keys ?? [])]);
+  return [...new Set([
+    ...(roles.has("operator") ? ["infrastructure.read", "workspace.read", "application.read"] : []),
+    ...(roles.has("viewer") ? ["workspace.read", "application.read"] : []),
+  ])];
+}
+
+export function hasPermission(user: Pick<AuthUser, "isGlobalAdmin" | "permissions">, permission: string) {
+  return permission.trim().length > 0 && (user.isGlobalAdmin || user.permissions.includes(permission));
+}
+
+export function canAccessGovernedResource(
+  user: Pick<AuthUser, "isGlobalAdmin" | "permissions">,
+  resourceType: string,
+  resourceId: string,
+  action: string,
+) {
+  if (!resourceType.trim() || !resourceId.trim() || !action.trim()) return false;
+  if (user.isGlobalAdmin) return true;
+  return user.permissions.includes(`${resourceType}.${action}`) || user.permissions.includes(`${resourceType}:${resourceId}.${action}`);
 }
 
 async function findUser(database: PortalDatabase, username: string) {
-  const rows = await database.sql`SELECT id, username, password_hash, role, enabled, must_change, is_global_admin FROM users WHERE username = ${username} LIMIT 1`;
-  return rows[0] as ({ id: string; username: string; password_hash: string; role: string; enabled: boolean; must_change: boolean; is_global_admin: boolean } | undefined);
+  const rows = await database.sql`
+    SELECT u.id, u.username, u.password_hash, u.role, u.enabled, u.must_change, u.is_global_admin,
+      ARRAY(SELECT DISTINCT assigned.role_key FROM (
+        SELECT r.role_key FROM portal_user_roles ur JOIN portal_roles r ON r.id = ur.role_id WHERE ur.user_id = u.id
+        UNION
+        SELECT r.role_key FROM portal_group_memberships gm JOIN portal_group_roles gr ON gr.group_id = gm.group_id JOIN portal_roles r ON r.id = gr.role_id WHERE gm.user_id = u.id
+      ) assigned ORDER BY assigned.role_key) AS role_keys
+    FROM users u WHERE u.username = ${username} LIMIT 1`;
+  return rows[0] as ({ id: string; username: string; password_hash: string; role: string; enabled: boolean; must_change: boolean; is_global_admin: boolean; role_keys: string[] } | undefined);
 }
 
 export async function currentUser(database: PortalDatabase, request: Request): Promise<AuthUser | null> {
   const token = cookieValue(request);
   if (!token || !/^[A-Za-z0-9_-]{40,}$/.test(token)) return null;
   const rows = await database.sql`
-    SELECT u.id, u.username, u.role, u.must_change, u.is_global_admin
+    SELECT u.id, s.id AS session_id, u.username, u.role, u.must_change, u.is_global_admin,
+      ARRAY(SELECT DISTINCT assigned.role_key FROM (
+        SELECT r.role_key FROM portal_user_roles ur JOIN portal_roles r ON r.id = ur.role_id WHERE ur.user_id = u.id
+        UNION
+        SELECT r.role_key FROM portal_group_memberships gm JOIN portal_group_roles gr ON gr.group_id = gm.group_id JOIN portal_roles r ON r.id = gr.role_id WHERE gm.user_id = u.id
+      ) assigned ORDER BY assigned.role_key) AS role_keys
     FROM portal_auth_sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ${tokenHash(token)} AND s.revoked_at IS NULL AND s.expires_at > now() AND u.enabled = true
     LIMIT 1`;
-  const row = rows[0] as ({ id: string; username: string; role: string; must_change: boolean; is_global_admin: boolean } | undefined);
+  const row = rows[0] as ({ id: string; session_id: string; username: string; role: string; must_change: boolean; is_global_admin: boolean; role_keys: string[] } | undefined);
   if (!row) return null;
-  return { id: String(row.id), username: row.username, displayName: row.username, mustChange: row.must_change, isGlobalAdmin: row.is_global_admin, permissions: permissionsFor(row) };
+  return { id: String(row.id), sessionId: String(row.session_id), username: row.username, displayName: row.username, roles: row.role_keys, mustChange: row.must_change, isGlobalAdmin: row.is_global_admin, permissions: permissionsFor(row) };
 }
 
 export async function login(database: PortalDatabase, usernameInput: string, password: string, secure: boolean) {
@@ -126,11 +162,12 @@ export async function login(database: PortalDatabase, usernameInput: string, pas
   }
   await database.sql`DELETE FROM portal_login_limits WHERE username_hash = ${key}`;
   const token = randomBytes(32).toString("base64url");
-  await database.sql.begin(async (transaction) => {
-    await transaction`INSERT INTO portal_auth_sessions (token_hash, user_id, expires_at) VALUES (${tokenHash(token)}, ${user.id}, now() + interval '8 hours')`;
+  const [session] = await database.sql.begin(async (transaction) => {
+    const created = await transaction`INSERT INTO portal_auth_sessions (token_hash, user_id, expires_at) VALUES (${tokenHash(token)}, ${user.id}, now() + interval '8 hours') RETURNING id`;
     await transaction`UPDATE users SET last_login_at = now() WHERE id = ${user.id}`;
+    return created;
   });
-  return { ok: true as const, cookie: sessionCookie(token, secure), user: { id: String(user.id), username: user.username, displayName: user.username, mustChange: user.must_change, isGlobalAdmin: user.is_global_admin, permissions: permissionsFor(user) } };
+  return { ok: true as const, cookie: sessionCookie(token, secure), user: { id: String(user.id), sessionId: String(session!.id), username: user.username, displayName: user.username, roles: user.role_keys, mustChange: user.must_change, isGlobalAdmin: user.is_global_admin, permissions: permissionsFor(user) } };
 }
 
 export async function logout(database: PortalDatabase, request: Request, secure: boolean) {
@@ -141,13 +178,293 @@ export async function logout(database: PortalDatabase, request: Request, secure:
 
 export async function bootstrapAdministrator(database: PortalDatabase, password: string) {
   if (password.length < passwordMinimum || password.length > 256) throw new Error("Portal bootstrap password does not meet the password policy.");
-  const existing = await database.sql`SELECT id FROM users WHERE is_global_admin = true LIMIT 1`;
-  if (existing.length > 0) return false;
-  const username = "admin";
-  const existingAdmin = await findUser(database, username);
-  if (existingAdmin) return false;
-  const rows = await database.sql`INSERT INTO users (username, password_hash, role, enabled, must_change, is_global_admin) VALUES (${username}, ${await hashPassword(password)}, 'administrator', true, true, true) ON CONFLICT (username) DO NOTHING RETURNING id`;
+  const passwordHash = await hashPassword(password);
+  return database.sql.begin(async (transaction) => {
+    await transaction`SELECT pg_advisory_xact_lock(hashtext(${globalAdminStateLock}))`;
+    const activeAdmins = await transaction`SELECT id FROM users WHERE is_global_admin = true AND enabled = true LIMIT 1`;
+    if (activeAdmins.length > 0) return false;
+
+    const existingAdmin = await transaction`SELECT id FROM users WHERE username = 'admin' FOR UPDATE`;
+    if (existingAdmin.length > 0) {
+      const id = existingAdmin[0]!.id;
+      await transaction`UPDATE users SET password_hash = ${passwordHash}, role = 'administrator', enabled = true, must_change = true, is_global_admin = true, updated_at = now() WHERE id = ${id}`;
+      await transaction`UPDATE portal_auth_sessions SET revoked_at = now() WHERE user_id = ${id} AND revoked_at IS NULL`;
+      await transaction`DELETE FROM portal_login_limits WHERE username_hash = ${tokenHash('admin')}`;
+      return true;
+    }
+
+    const created = await transaction`INSERT INTO users (username, password_hash, role, enabled, must_change, is_global_admin) VALUES ('admin', ${passwordHash}, 'administrator', true, true, true) ON CONFLICT (username) DO NOTHING RETURNING id`;
+    return created.length === 1;
+  });
+}
+
+export async function updateLocalUserAccess(
+  database: PortalDatabase,
+  targetUserId: string,
+  changes: { enabled?: boolean; isGlobalAdmin?: boolean },
+) {
+  return database.sql.begin(async (transaction) => {
+    await transaction`SELECT pg_advisory_xact_lock(hashtext(${globalAdminStateLock}))`;
+    const rows = await transaction`SELECT id, enabled, is_global_admin FROM users WHERE id = ${targetUserId} FOR UPDATE`;
+    const current = rows[0] as ({ id: string; enabled: boolean; is_global_admin: boolean } | undefined);
+    if (!current) return { ok: false as const, reason: "not_found" as const };
+    const nextEnabled = changes.enabled ?? current.enabled;
+    const nextGlobalAdmin = changes.isGlobalAdmin ?? current.is_global_admin;
+
+    if (current.enabled && current.is_global_admin && (!nextEnabled || !nextGlobalAdmin)) {
+      const otherAdmins = await transaction`SELECT id FROM users WHERE id <> ${targetUserId} AND is_global_admin = true AND enabled = true LIMIT 1`;
+      if (otherAdmins.length === 0) return { ok: false as const, reason: "last_global_admin" as const };
+    }
+
+    await transaction`UPDATE users SET enabled = ${nextEnabled}, is_global_admin = ${nextGlobalAdmin}, updated_at = now() WHERE id = ${targetUserId}`;
+    if (!nextEnabled || (current.is_global_admin && !nextGlobalAdmin)) {
+      await transaction`UPDATE portal_auth_sessions SET revoked_at = now() WHERE user_id = ${targetUserId} AND revoked_at IS NULL`;
+    }
+    return { ok: true as const };
+  });
+}
+
+export async function deleteLocalUser(database: PortalDatabase, targetUserId: string) {
+  return database.sql.begin(async (transaction) => {
+    await transaction`SELECT pg_advisory_xact_lock(hashtext(${globalAdminStateLock}))`;
+    const rows = await transaction`SELECT id, enabled, is_global_admin FROM users WHERE id = ${targetUserId} FOR UPDATE`;
+    const current = rows[0] as ({ id: string; enabled: boolean; is_global_admin: boolean } | undefined);
+    if (!current) return { ok: false as const, reason: "not_found" as const };
+    if (current.enabled && current.is_global_admin) {
+      const otherAdmins = await transaction`SELECT id FROM users WHERE id <> ${targetUserId} AND is_global_admin = true AND enabled = true LIMIT 1`;
+      if (otherAdmins.length === 0) return { ok: false as const, reason: "last_global_admin" as const };
+    }
+    await transaction`DELETE FROM users WHERE id = ${targetUserId}`;
+    return { ok: true as const };
+  });
+}
+
+export type LocalUserRole = "operator" | "viewer";
+
+export interface LocalUserRecord {
+  id: string;
+  username: string;
+  role: string;
+  roles: string[];
+  enabled: boolean;
+  mustChange: boolean;
+  isGlobalAdmin: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+function mapLocalUser(row: Record<string, unknown>): LocalUserRecord {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    role: String(row.role),
+    roles: Array.isArray(row.role_keys) ? row.role_keys.map(String) : [],
+    enabled: Boolean(row.enabled),
+    mustChange: Boolean(row.must_change),
+    isGlobalAdmin: Boolean(row.is_global_admin),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    lastLoginAt: row.last_login_at ? new Date(String(row.last_login_at)).toISOString() : null,
+  };
+}
+
+export async function listLocalUsers(database: PortalDatabase) {
+  const rows = await database.sql`
+    SELECT u.id, u.username, u.role, u.enabled, u.must_change, u.is_global_admin, u.created_at, u.last_login_at,
+      ARRAY(SELECT DISTINCT assigned.role_key FROM (
+        SELECT r.role_key FROM portal_user_roles ur JOIN portal_roles r ON r.id = ur.role_id WHERE ur.user_id = u.id
+        UNION
+        SELECT r.role_key FROM portal_group_memberships gm JOIN portal_group_roles gr ON gr.group_id = gm.group_id JOIN portal_roles r ON r.id = gr.role_id WHERE gm.user_id = u.id
+      ) assigned ORDER BY assigned.role_key) AS role_keys
+    FROM users u ORDER BY lower(u.username), u.id`;
+  return rows.map((row) => mapLocalUser(row as Record<string, unknown>));
+}
+
+export async function createLocalUser(database: PortalDatabase, usernameInput: string, password: string, role: LocalUserRole) {
+  const username = normalizeUsername(usernameInput);
+  if (!validUsername(username) || username === "admin") return { ok: false as const, reason: "invalid_username" as const };
+  if (role !== "operator" && role !== "viewer") return { ok: false as const, reason: "invalid_role" as const };
+  if (password.length < passwordMinimum || password.length > 256) return { ok: false as const, reason: "invalid_password" as const };
+  const passwordHash = await hashPassword(password);
+  return database.sql.begin(async (transaction) => {
+    const rows = await transaction`
+      INSERT INTO users (username, password_hash, role, enabled, must_change, is_global_admin)
+      VALUES (${username}, ${passwordHash}, ${role}, true, true, false)
+      ON CONFLICT (username) DO NOTHING
+      RETURNING id, username, role, enabled, must_change, is_global_admin, created_at, last_login_at`;
+    if (rows.length === 0) return { ok: false as const, reason: "username_taken" as const };
+    const user = rows[0]!;
+    const roleRows = await transaction`SELECT id FROM portal_roles WHERE role_key = ${role}`;
+    if (roleRows.length !== 1) throw new Error("The selected built-in role is unavailable.");
+    await transaction`INSERT INTO portal_user_roles (user_id, role_id) VALUES (${user.id}, ${roleRows[0]!.id})`;
+    return { ok: true as const, user: mapLocalUser({ ...user, role_keys: [role] } as Record<string, unknown>) };
+  });
+}
+
+export async function updateLocalUser(
+  database: PortalDatabase,
+  targetUserId: string,
+  changes: { username?: string; role?: LocalUserRole; enabled?: boolean },
+) {
+  const username = changes.username === undefined ? undefined : normalizeUsername(changes.username);
+  if (username !== undefined && !validUsername(username)) return { ok: false as const, reason: "invalid_username" as const };
+  if (changes.role !== undefined && changes.role !== "operator" && changes.role !== "viewer") return { ok: false as const, reason: "invalid_role" as const };
+
+  try {
+    return await database.sql.begin(async (transaction) => {
+    await transaction`SELECT pg_advisory_xact_lock(hashtext(${globalAdminStateLock}))`;
+    const rows = await transaction`SELECT id, username, role, enabled, must_change, is_global_admin, created_at, last_login_at FROM users WHERE id = ${targetUserId} FOR UPDATE`;
+    const current = rows[0] as (Record<string, unknown> & { username: string; role: string; enabled: boolean; is_global_admin: boolean } | undefined);
+    if (!current) return { ok: false as const, reason: "not_found" as const };
+    if (current.is_global_admin && changes.role !== undefined) return { ok: false as const, reason: "protected_global_admin" as const };
+
+    const nextEnabled = changes.enabled ?? current.enabled;
+    if (current.enabled && current.is_global_admin && !nextEnabled) {
+      const otherAdmins = await transaction`SELECT id FROM users WHERE id <> ${targetUserId} AND is_global_admin = true AND enabled = true LIMIT 1`;
+      if (otherAdmins.length === 0) return { ok: false as const, reason: "last_global_admin" as const };
+    }
+
+    const nextUsername = username ?? current.username;
+    const nextRole = changes.role ?? current.role;
+    if (nextUsername === "admin" && !current.is_global_admin) return { ok: false as const, reason: "reserved_username" as const };
+    if (nextUsername !== current.username) {
+      const existing = await transaction`SELECT id FROM users WHERE username = ${nextUsername} AND id <> ${targetUserId} LIMIT 1`;
+      if (existing.length > 0) return { ok: false as const, reason: "username_taken" as const };
+    }
+    if (changes.role !== undefined) {
+      const roleRows = await transaction`SELECT id FROM portal_roles WHERE role_key = ${nextRole}`;
+      if (roleRows.length !== 1) return { ok: false as const, reason: "invalid_role" as const };
+      await transaction`DELETE FROM portal_user_roles WHERE user_id = ${targetUserId}`;
+      await transaction`INSERT INTO portal_user_roles (user_id, role_id) VALUES (${targetUserId}, ${roleRows[0]!.id})`;
+    }
+    const updated = await transaction`UPDATE users SET username = ${nextUsername}, role = ${nextRole}, enabled = ${nextEnabled}, updated_at = now() WHERE id = ${targetUserId} RETURNING id, username, role, enabled, must_change, is_global_admin, created_at, last_login_at`;
+    if (nextUsername !== current.username) await transaction`DELETE FROM portal_login_limits WHERE username_hash = ${tokenHash(current.username)}`;
+    if (!nextEnabled || nextRole !== current.role || nextUsername !== current.username) {
+      await transaction`UPDATE portal_auth_sessions SET revoked_at = now() WHERE user_id = ${targetUserId} AND revoked_at IS NULL`;
+    }
+      return { ok: true as const, user: mapLocalUser({ ...updated[0], role_keys: [nextRole] } as Record<string, unknown>) };
+    });
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+      return { ok: false as const, reason: "username_taken" as const };
+    }
+    throw error;
+  }
+}
+
+export async function listLocalUserSessions(database: PortalDatabase, userId: string, currentSessionId: string) {
+  const rows = await database.sql`SELECT id, created_at, expires_at, revoked_at FROM portal_auth_sessions WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 100`;
+  return rows.map((row) => ({
+    id: String(row.id),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    expiresAt: new Date(String(row.expires_at)).toISOString(),
+    revokedAt: row.revoked_at ? new Date(String(row.revoked_at)).toISOString() : null,
+    current: String(row.id) === currentSessionId,
+  }));
+}
+
+export async function revokeLocalUserSession(database: PortalDatabase, userId: string, sessionId: string) {
+  const rows = await database.sql`UPDATE portal_auth_sessions SET revoked_at = now() WHERE id = ${sessionId} AND user_id = ${userId} AND revoked_at IS NULL RETURNING id`;
   return rows.length === 1;
+}
+
+export interface PortalRoleRecord { id: string; key: string; name: string; isSystem: boolean }
+export interface PortalGroupRecord { id: string; slug: string; name: string; description: string; memberCount: number; roles: string[] }
+
+export async function listPortalRoles(database: PortalDatabase) {
+  const rows = await database.sql`SELECT id, role_key, display_name, is_system FROM portal_roles ORDER BY display_name, role_key`;
+  return rows.map((row) => ({ id: String(row.id), key: String(row.role_key), name: String(row.display_name), isSystem: Boolean(row.is_system) }));
+}
+
+export async function listPortalGroups(database: PortalDatabase) {
+  const rows = await database.sql`
+    SELECT g.id, g.slug, g.name, g.description,
+      (SELECT count(*)::int FROM portal_group_memberships gm WHERE gm.group_id = g.id) AS member_count,
+      ARRAY(SELECT r.role_key FROM portal_group_roles gr JOIN portal_roles r ON r.id = gr.role_id WHERE gr.group_id = g.id ORDER BY r.role_key) AS role_keys
+    FROM portal_groups g ORDER BY lower(g.name), g.id`;
+  return rows.map((row) => ({
+    id: String(row.id), slug: String(row.slug), name: String(row.name), description: String(row.description),
+    memberCount: Number(row.member_count), roles: Array.isArray(row.role_keys) ? row.role_keys.map(String) : [],
+  } satisfies PortalGroupRecord));
+}
+
+function groupNameAndSlug(value: string) {
+  const name = value.trim().replace(/\s+/g, " ");
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return name.length >= 2 && name.length <= 80 && /^[a-z][a-z0-9-]{1,62}$/.test(slug) ? { name, slug } : null;
+}
+
+export async function createPortalGroup(database: PortalDatabase, nameInput: string, descriptionInput = "") {
+  const values = groupNameAndSlug(nameInput);
+  const description = descriptionInput.trim();
+  if (!values || description.length > 500) return { ok: false as const, reason: "invalid_group" as const };
+  const rows = await database.sql`INSERT INTO portal_groups (slug, name, description) VALUES (${values.slug}, ${values.name}, ${description}) ON CONFLICT DO NOTHING RETURNING id, slug, name, description`;
+  if (rows.length === 0) return { ok: false as const, reason: "group_exists" as const };
+  return { ok: true as const, group: { id: String(rows[0]!.id), slug: String(rows[0]!.slug), name: String(rows[0]!.name), description: String(rows[0]!.description), memberCount: 0, roles: [] } satisfies PortalGroupRecord };
+}
+
+export async function updatePortalGroup(database: PortalDatabase, groupId: string, nameInput: string, descriptionInput = "") {
+  const values = groupNameAndSlug(nameInput);
+  const description = descriptionInput.trim();
+  if (!values || description.length > 500) return { ok: false as const, reason: "invalid_group" as const };
+  try {
+    const rows = await database.sql`UPDATE portal_groups SET slug = ${values.slug}, name = ${values.name}, description = ${description}, updated_at = now() WHERE id = ${groupId} RETURNING id`;
+    return rows.length === 1 ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") return { ok: false as const, reason: "group_exists" as const };
+    throw error;
+  }
+}
+
+export async function setPortalGroupMembership(database: PortalDatabase, groupId: string, userId: string, member: boolean) {
+  return database.sql.begin(async (transaction) => {
+    const group = await transaction`SELECT id FROM portal_groups WHERE id = ${groupId}`;
+    const user = await transaction`SELECT id FROM users WHERE id = ${userId}`;
+    if (!group.length || !user.length) return { ok: false as const, reason: "not_found" as const };
+    if (member) await transaction`INSERT INTO portal_group_memberships (group_id, user_id) VALUES (${groupId}, ${userId}) ON CONFLICT DO NOTHING`;
+    else await transaction`DELETE FROM portal_group_memberships WHERE group_id = ${groupId} AND user_id = ${userId}`;
+    return { ok: true as const };
+  });
+}
+
+async function replaceRoles(transaction: TransactionSql, roleTable: "portal_user_roles" | "portal_group_roles", targetColumn: "user_id" | "group_id", targetId: string, roleKeys: string[]) {
+  const uniqueKeys = [...new Set(roleKeys)];
+  if (uniqueKeys.length > 50 || uniqueKeys.some((key) => !/^[a-z][a-z0-9._-]{1,63}$/.test(key))) return { ok: false as const, reason: "invalid_roles" as const };
+  const roles = uniqueKeys.length === 0
+    ? []
+    : await transaction`SELECT id, role_key FROM portal_roles WHERE role_key = ANY(${uniqueKeys})`;
+  if (roles.length !== uniqueKeys.length) return { ok: false as const, reason: "unknown_role" as const };
+  await transaction.unsafe(`DELETE FROM ${roleTable} WHERE ${targetColumn} = $1`, [targetId]);
+  for (const role of roles) {
+    await transaction.unsafe(`INSERT INTO ${roleTable} (${targetColumn}, role_id) VALUES ($1, $2)`, [targetId, role.id]);
+  }
+  return { ok: true as const, roles: roles.map((role) => String(role.role_key)) };
+}
+
+export async function assignPortalUserRoles(database: PortalDatabase, userId: string, roleKeys: string[]) {
+  return database.sql.begin(async (transaction) => {
+    await transaction`SELECT pg_advisory_xact_lock(hashtext(${globalAdminStateLock}))`;
+    const users = await transaction`SELECT is_global_admin FROM users WHERE id = ${userId} FOR UPDATE`;
+    if (users.length === 0) return { ok: false as const, reason: "not_found" as const };
+    const result = await replaceRoles(transaction, "portal_user_roles", "user_id", userId, roleKeys);
+    if (!result.ok) return result;
+    if (!users[0]!.is_global_admin) {
+      const legacyRole = result.roles.includes("operator") ? "operator" : "viewer";
+      await transaction`UPDATE users SET role = ${legacyRole}, updated_at = now() WHERE id = ${userId}`;
+    }
+    await transaction`UPDATE portal_auth_sessions SET revoked_at = now() WHERE user_id = ${userId} AND revoked_at IS NULL`;
+    return result;
+  });
+}
+
+export async function assignPortalGroupRoles(database: PortalDatabase, groupId: string, roleKeys: string[]) {
+  return database.sql.begin(async (transaction) => {
+    const groups = await transaction`SELECT id FROM portal_groups WHERE id = ${groupId} FOR UPDATE`;
+    if (groups.length === 0) return { ok: false as const, reason: "not_found" as const };
+    const result = await replaceRoles(transaction, "portal_group_roles", "group_id", groupId, roleKeys);
+    if (!result.ok) return result;
+    await transaction`UPDATE portal_auth_sessions SET revoked_at = now() WHERE user_id IN (SELECT user_id FROM portal_group_memberships WHERE group_id = ${groupId}) AND revoked_at IS NULL`;
+    return result;
+  });
 }
 
 export async function changePassword(database: PortalDatabase, user: AuthUser, currentPassword: string, nextPassword: string, confirmation: string) {

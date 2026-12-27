@@ -3,12 +3,24 @@ import { resolve, sep } from "node:path";
 import { healthModule } from "./modules/health";
 import { PortalError, toApiProblem } from "./errors";
 import type { PortalDatabase } from "./db/database";
-import { changePassword, clearSessionCookie, currentUser, issuePasswordReset, login, logout, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, rotateSession } from "./auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, changePassword, clearSessionCookie, createLocalUser, createPortalGroup, currentUser, hasPermission, issuePasswordReset, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalRoles, login, logout, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, updateLocalUser, updatePortalGroup } from "./auth";
 
 export interface CreatePortalAppOptions {
   serveClient?: boolean;
   webRoot?: string;
   database?: PortalDatabase;
+}
+
+function validUserId(value: string) {
+  return /^[1-9][0-9]{0,17}$/.test(value);
+}
+
+async function requireUserAdministrator(database: PortalDatabase, request: Request) {
+  const user = await currentUser(database, request);
+  if (!user) throw new PortalError(401, "unauthorized", "Sign in to manage Portal accounts.");
+  if (user.mustChange) throw new PortalError(403, "forbidden", "Change the temporary password before administering Portal accounts.");
+  if (!hasPermission(user, "identity.users.read")) throw new PortalError(403, "forbidden", "You do not have permission to manage Portal accounts.");
+  return user;
 }
 
 export function createPortalApp(options: CreatePortalAppOptions = {}) {
@@ -63,6 +75,135 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
         workspaces: [],
       };
     }, { detail: { summary: "Authenticated Portal bootstrap" } })
+    .get("/api/admin/users", async ({ request, set }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal account storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      set.headers["cache-control"] = "no-store";
+      return { users: await listLocalUsers(options.database) };
+    }, { detail: { summary: "List local Portal accounts" } })
+    .get("/api/admin/groups", async ({ request, set }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal group storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      set.headers["cache-control"] = "no-store";
+      return { groups: await listPortalGroups(options.database) };
+    })
+    .post("/api/admin/groups", async ({ request, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This group request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal group storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      const input = body as { name?: unknown; description?: unknown };
+      if (typeof input?.name !== "string" || (input.description !== undefined && typeof input.description !== "string")) throw new PortalError(400, "bad_request", "Enter a group name and optional description.");
+      const result = await createPortalGroup(options.database, input.name, typeof input.description === "string" ? input.description : "");
+      if (!result.ok) throw new PortalError(result.reason === "group_exists" ? 409 : 400, result.reason === "group_exists" ? "conflict" : "bad_request", result.reason === "group_exists" ? "A group with that name or slug already exists." : "The group name or description does not meet Portal policy.");
+      set.status = 201; set.headers["cache-control"] = "no-store"; return { group: result.group };
+    })
+    .patch("/api/admin/groups/:groupId", async ({ request, params, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This group request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal group storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.groupId)) throw new PortalError(400, "bad_request", "The group identifier is invalid.");
+      const input = body as { name?: unknown; description?: unknown };
+      if (typeof input?.name !== "string" || (input.description !== undefined && typeof input.description !== "string")) throw new PortalError(400, "bad_request", "Enter a group name and optional description.");
+      const result = await updatePortalGroup(options.database, params.groupId, input.name, typeof input.description === "string" ? input.description : "");
+      if (!result.ok) throw new PortalError(result.reason === "group_exists" ? 409 : result.reason === "not_found" ? 404 : 400, result.reason === "group_exists" ? "conflict" : result.reason === "not_found" ? "not_found" : "bad_request", result.reason === "group_exists" ? "A group with that name or slug already exists." : result.reason === "not_found" ? "The selected group does not exist." : "The group name or description does not meet Portal policy.");
+      set.headers["cache-control"] = "no-store"; return { ok: true };
+    })
+    .put("/api/admin/groups/:groupId/members/:userId", async ({ request, params, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This membership request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal group storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.groupId) || !validUserId(params.userId)) throw new PortalError(400, "bad_request", "The group or user identifier is invalid.");
+      const input = body as { member?: unknown };
+      if (typeof input?.member !== "boolean") throw new PortalError(400, "bad_request", "Choose whether the user belongs to this group.");
+      const result = await setPortalGroupMembership(options.database, params.groupId, params.userId, input.member);
+      if (!result.ok) throw new PortalError(404, "not_found", "The selected group or user does not exist.");
+      set.headers["cache-control"] = "no-store"; return { ok: true };
+    })
+    .put("/api/admin/users/:userId/roles", async ({ request, params, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This role request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal role storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.userId)) throw new PortalError(400, "bad_request", "The user identifier is invalid.");
+      const input = body as { roles?: unknown };
+      if (!Array.isArray(input?.roles) || input.roles.some((role) => typeof role !== "string")) throw new PortalError(400, "bad_request", "Select valid Portal roles.");
+      const result = await assignPortalUserRoles(options.database, params.userId, input.roles as string[]);
+      if (!result.ok) throw new PortalError(result.reason === "not_found" ? 404 : 400, result.reason === "not_found" ? "not_found" : "bad_request", result.reason === "not_found" ? "The selected user does not exist." : "One or more role keys are invalid or unavailable.");
+      set.headers["cache-control"] = "no-store"; return { roles: result.roles };
+    })
+    .put("/api/admin/groups/:groupId/roles", async ({ request, params, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This role request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal role storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.groupId)) throw new PortalError(400, "bad_request", "The group identifier is invalid.");
+      const input = body as { roles?: unknown };
+      if (!Array.isArray(input?.roles) || input.roles.some((role) => typeof role !== "string")) throw new PortalError(400, "bad_request", "Select valid Portal roles.");
+      const result = await assignPortalGroupRoles(options.database, params.groupId, input.roles as string[]);
+      if (!result.ok) throw new PortalError(result.reason === "not_found" ? 404 : 400, result.reason === "not_found" ? "not_found" : "bad_request", result.reason === "not_found" ? "The selected group does not exist." : "One or more role keys are invalid or unavailable.");
+      set.headers["cache-control"] = "no-store"; return { roles: result.roles };
+    })
+    .get("/api/admin/roles", async ({ request, set }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal role storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      set.headers["cache-control"] = "no-store"; return { roles: await listPortalRoles(options.database) };
+    })
+    .post("/api/admin/users", async ({ request, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This account request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal account storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      const input = body as { username?: unknown; password?: unknown; role?: unknown };
+      if (typeof input?.username !== "string" || typeof input.password !== "string" || (input.role !== "operator" && input.role !== "viewer")) {
+        throw new PortalError(400, "bad_request", "Enter a username, initial password and supported local role.");
+      }
+      const result = await createLocalUser(options.database, input.username, input.password, input.role);
+      if (!result.ok) {
+        if (result.reason === "username_taken") throw new PortalError(409, "conflict", "That username is already in use.");
+        throw new PortalError(400, "bad_request", "The username, password or role does not meet Portal policy.");
+      }
+      set.status = 201;
+      set.headers["cache-control"] = "no-store";
+      return { user: result.user };
+    }, { detail: { summary: "Create a local Portal account" } })
+    .patch("/api/admin/users/:userId", async ({ request, params, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This account request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal account storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.userId)) throw new PortalError(400, "bad_request", "The user identifier is invalid.");
+      const input = body as { username?: unknown; role?: unknown; enabled?: unknown };
+      if (!input || Object.keys(input).length === 0 || (input.username !== undefined && typeof input.username !== "string") || (input.role !== undefined && input.role !== "operator" && input.role !== "viewer") || (input.enabled !== undefined && typeof input.enabled !== "boolean")) {
+        throw new PortalError(400, "bad_request", "Only username, viewer/operator role and enabled state can be changed.");
+      }
+      const result = await updateLocalUser(options.database, params.userId, input as { username?: string; role?: "operator" | "viewer"; enabled?: boolean });
+      if (!result.ok) {
+        if (result.reason === "not_found") throw new PortalError(404, "not_found", "The selected Portal user does not exist.");
+        if (result.reason === "last_global_admin") throw new PortalError(409, "conflict", "Keep at least one enabled global Administrator.");
+        if (result.reason === "protected_global_admin") throw new PortalError(409, "conflict", "The protected global Administrator role cannot be changed here.");
+        if (result.reason === "username_taken") throw new PortalError(409, "conflict", "That username is already in use.");
+        if (result.reason === "reserved_username") throw new PortalError(409, "conflict", "The `admin` username is reserved for recovery.");
+        throw new PortalError(400, "bad_request", "The username or role does not meet Portal policy.");
+      }
+      set.headers["cache-control"] = "no-store";
+      return { user: result.user };
+    }, { detail: { summary: "Update a local Portal account" } })
+    .get("/api/admin/users/:userId/sessions", async ({ request, params, set }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal session storage is unavailable.");
+      const administrator = await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.userId)) throw new PortalError(400, "bad_request", "The user identifier is invalid.");
+      const users = await listLocalUsers(options.database);
+      if (!users.some((user) => user.id === params.userId)) throw new PortalError(404, "not_found", "The selected Portal user does not exist.");
+      set.headers["cache-control"] = "no-store";
+      return { sessions: await listLocalUserSessions(options.database, params.userId, administrator.sessionId) };
+    }, { detail: { summary: "List sessions for a local Portal account" } })
+    .delete("/api/admin/users/:userId/sessions/:sessionId", async ({ request, params, set }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This session request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal session storage is unavailable.");
+      const administrator = await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.userId) || !validUserId(params.sessionId)) throw new PortalError(400, "bad_request", "The user or session identifier is invalid.");
+      const revoked = await revokeLocalUserSession(options.database, params.userId, params.sessionId);
+      if (!revoked) throw new PortalError(404, "not_found", "The selected active session does not exist.");
+      if (administrator.id === params.userId && administrator.sessionId === params.sessionId) set.headers["set-cookie"] = clearSessionCookie(requestIsSecure(request));
+      set.headers["cache-control"] = "no-store";
+      return { ok: true };
+    }, { detail: { summary: "Revoke a local Portal session" } })
     .post("/api/auth/change-password", async ({ request, set, body }) => {
       if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This password request did not come from the Portal.");
       if (!options.database) throw new PortalError(503, "unavailable", "Portal authentication is unavailable.");
@@ -81,12 +222,9 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
     .post("/api/admin/users/:userId/password-reset", async ({ request, params, set }) => {
       if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This reset request did not come from the Portal.");
       if (!options.database) throw new PortalError(503, "unavailable", "Portal authentication is unavailable.");
-      const user = await currentUser(options.database, request);
-      if (!user) throw new PortalError(401, "unauthorized", "Sign in to reset a user password.");
-      if (user.mustChange) throw new PortalError(403, "forbidden", "Change the temporary password before administering Portal accounts.");
-      if (!user.isGlobalAdmin) throw new PortalError(403, "forbidden", "Only a global administrator can reset passwords.");
-      if (!/^[1-9][0-9]{0,17}$/.test(params.userId)) throw new PortalError(400, "bad_request", "The user identifier is invalid.");
-      const token = await issuePasswordReset(options.database, params.userId, user.id);
+      const administrator = await requireUserAdministrator(options.database, request);
+      if (!validUserId(params.userId)) throw new PortalError(400, "bad_request", "The user identifier is invalid.");
+      const token = await issuePasswordReset(options.database, params.userId, administrator.id);
       if (!token) throw new PortalError(404, "not_found", "The selected Portal user does not exist.");
       set.headers["cache-control"] = "no-store";
       return { token, expiresInSeconds: 600 };

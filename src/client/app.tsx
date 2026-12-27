@@ -27,6 +27,8 @@ export function App() {
   const [mustChange, setMustChange] = useState(false);
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetComplete, setResetComplete] = useState(false);
 
   async function load() {
     setState("loading");
@@ -49,14 +51,16 @@ export function App() {
     }
   }
 
-  async function submitAuth(event: React.FormEvent<HTMLFormElement>, action: "login" | "change-password") {
+  async function submitAuth(event: React.FormEvent<HTMLFormElement>, action: "login" | "change-password" | "reset-password") {
     event.preventDefault();
     setAuthBusy(true);
     setAuthError("");
     const form = new FormData(event.currentTarget);
     const payload = action === "login"
       ? { username: String(form.get("username") ?? ""), password: String(form.get("password") ?? "") }
-      : { currentPassword: String(form.get("currentPassword") ?? ""), newPassword: String(form.get("newPassword") ?? ""), confirmPassword: String(form.get("confirmPassword") ?? "") };
+      : action === "change-password"
+        ? { currentPassword: String(form.get("currentPassword") ?? ""), newPassword: String(form.get("newPassword") ?? ""), confirmPassword: String(form.get("confirmPassword") ?? "") }
+        : { token: String(form.get("token") ?? ""), newPassword: String(form.get("newPassword") ?? ""), confirmPassword: String(form.get("confirmPassword") ?? "") };
     try {
       const response = await fetch(`/api/auth/${action}`, {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
@@ -70,11 +74,16 @@ export function App() {
           setMustChange(true);
           setState("ready");
         } else {
+          setResetComplete(false);
           await load();
         }
-      } else {
+      } else if (action === "change-password") {
         setMustChange(false);
         await load();
+      } else {
+        setResetting(false);
+        setResetComplete(true);
+        setAuthError("");
       }
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : "The request could not be completed.");
@@ -87,6 +96,8 @@ export function App() {
     await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
     setData(empty);
     setMustChange(false);
+    setResetting(false);
+    setResetComplete(false);
     setState("denied");
   }
 
@@ -95,20 +106,26 @@ export function App() {
     if (!import.meta.env.DEV) void load();
   }, []);
 
-  if (state === "denied" && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} mode="login" onSubmit={(event) => void submitAuth(event, "login")} />;
+  if (state === "denied" && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} mode={resetting ? "reset-password" : "login"} resetComplete={resetComplete} onReset={() => { setAuthError(""); setResetting(true); }} onBackToLogin={() => { setAuthError(""); setResetting(false); }} onSubmit={(event) => void submitAuth(event, resetting ? "reset-password" : "login")} />;
   if (mustChange && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} mode="change-password" username={data.session.username} onSubmit={(event) => void submitAuth(event, "change-password")} />;
   return <PortalShell session={data.session} applications={data.applications} workspaces={data.workspaces} apiState={{ kind: state, detail }} onRetry={() => void load()} onSignOut={() => void signOut()} />;
 }
 
-function AuthPage({ mode, username, error, busy, onSubmit }: { mode: "login" | "change-password"; username?: string; error: string; busy: boolean; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
+function AuthPage({ mode, username, error, busy, resetComplete = false, onReset, onBackToLogin, onSubmit }: { mode: "login" | "change-password" | "reset-password"; username?: string; error: string; busy: boolean; resetComplete?: boolean; onReset?: () => void; onBackToLogin?: () => void; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
   const changing = mode === "change-password";
+  const resettingPassword = mode === "reset-password";
   return <main className="auth-page"><form className="auth-card" onSubmit={onSubmit}>
     <div className="auth-brand"><span className="brand-mark" aria-hidden="true">H</span><span>HaNix Portal</span></div>
-    <p className="eyebrow">{changing ? "ACCOUNT SECURITY" : "SECURE SIGN IN"}</p>
-    <h1>{changing ? "Choose a new password" : "Sign in"}</h1>
-    <p className="muted-copy">{changing ? `Welcome, ${username}. Change the temporary password to continue.` : "Use your Portal account to continue to your workspace."}</p>
+    <p className="eyebrow">{changing || resettingPassword ? "ACCOUNT SECURITY" : "SECURE SIGN IN"}</p>
+    <h1>{changing ? "Choose a new password" : resettingPassword ? "Reset your password" : "Sign in"}</h1>
+    <p className="muted-copy">{changing ? `Welcome, ${username}. Change the temporary password to continue.` : resettingPassword ? "Enter the single-use reset token supplied by your administrator." : "Use your Portal account to continue to your workspace."}</p>
+    {resetComplete && <p className="auth-success" role="status">Password reset complete. Sign in with your new password.</p>}
     {changing ? <>
       <label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required /></label>
+      <label>New password<input name="newPassword" type="password" minLength={12} maxLength={256} autoComplete="new-password" required /></label>
+      <label>Confirm new password<input name="confirmPassword" type="password" minLength={12} maxLength={256} autoComplete="new-password" required /></label>
+    </> : resettingPassword ? <>
+      <label>Reset token<input name="token" autoComplete="off" spellCheck={false} required /></label>
       <label>New password<input name="newPassword" type="password" minLength={12} maxLength={256} autoComplete="new-password" required /></label>
       <label>Confirm new password<input name="confirmPassword" type="password" minLength={12} maxLength={256} autoComplete="new-password" required /></label>
     </> : <>
@@ -116,6 +133,7 @@ function AuthPage({ mode, username, error, busy, onSubmit }: { mode: "login" | "
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
     </>}
     {error && <p className="auth-error" role="alert">{error}</p>}
-    <button className="auth-submit" type="submit" disabled={busy}>{busy ? "Please wait…" : changing ? "Update password" : "Sign in"}</button>
+    <button className="auth-submit" type="submit" disabled={busy}>{busy ? "Please wait…" : changing ? "Update password" : resettingPassword ? "Reset password" : "Sign in"}</button>
+    {resettingPassword ? <button className="auth-reset-link" type="button" onClick={onBackToLogin}>Back to sign in</button> : !changing && <button className="auth-reset-link" type="button" onClick={onReset}>Use a password reset token</button>}
   </form></main>;
 }

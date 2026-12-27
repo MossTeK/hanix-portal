@@ -20,6 +20,16 @@ the database password is supplied as a systemd credential; its value is read
 only by the process at startup. Existing database files and application data
 are not removed or rewritten by this source tree.
 
+The first Portal account is the local global Administrator. Bootstrap and
+break-glass recovery use the installation's systemd credential sourced from
+SOPS. Startup leaves an enabled global Administrator untouched; when none
+exists, it creates or recovers the reserved `admin` account, forces a password
+change, revokes its old sessions, and clears its login lock. Account mutation
+services serialize global Administrator changes and refuse to disable, demote,
+or delete the last enabled global Administrator. Operators should repair the
+SOPS credential through the fleet's reviewed path and let HaNix reconcile the
+service; never edit Portal database rows as a recovery shortcut.
+
 ## Development and checks
 
 Use Bun 1.4.4, matching the current HaNix fleet Nixpkgs input.

@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { expect, test } from "bun:test";
 import { connectPortalDatabase } from "../src/server/db/database";
-import { bootstrapAdministrator, hashPassword } from "../src/server/auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, bootstrapAdministrator, createPortalGroup, deleteLocalUser, hashPassword, setPortalGroupMembership, updateLocalUserAccess } from "../src/server/auth";
 import { createPortalApp } from "../src/server/app";
 
 const adminUrl = process.env.HANIX_PORTAL_TEST_ADMIN_URL;
@@ -40,7 +40,7 @@ if (adminUrl) {
 
       const first = await connectPortalDatabase(options);
       const firstRows = await first.sql`SELECT version FROM portal_schema_journal`;
-      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003"]);
+      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005"]);
       const existingUsers = await first.sql`SELECT username FROM users`;
       expect(existingUsers.map((row) => row.username)).toEqual(["existing-admin"]);
       const promoted = await first.sql`SELECT is_global_admin, must_change FROM users WHERE username = 'existing-admin'`;
@@ -71,8 +71,15 @@ if (adminUrl) {
       }));
       expect(changed.status).toBe(200);
       const nextCookie = changed.headers.get("set-cookie")!.split(";")[0]!;
+      expect(nextCookie).not.toBe(cookie!.split(";")[0]);
+      expect((await readyApp.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: cookie!.split(";")[0]! } }))).status).toBe(401);
       const afterChange = await readyApp.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: nextCookie } }));
       expect((await afterChange.json()).session.mustChange).toBe(false);
+      const bootstrapCredentialReuse = await readyApp.handle(new Request("http://portal.test/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ username: "existing-admin", password: "a-secure-bootstrap-password" }),
+      }));
+      expect(bootstrapCredentialReuse.status).toBe(401);
       const userId = String((await first.sql`SELECT id FROM users WHERE username = 'existing-admin'`)[0]?.id);
       const issued = await readyApp.handle(new Request(`http://portal.test/api/admin/users/${userId}/password-reset`, {
         method: "POST", headers: { origin: "http://portal.test", cookie: nextCookie },
@@ -105,8 +112,246 @@ if (adminUrl) {
       expect((await readyApp.handle(new Request("http://portal.test/health"))).status).toBe(503);
       const restarted = await connectPortalDatabase(options);
       const restartedRows = await restarted.sql`SELECT count(*)::int AS count FROM portal_schema_journal`;
-      expect(restartedRows[0]?.count).toBe(3);
+      expect(restartedRows[0]?.count).toBe(5);
       await restarted.close();
+    } finally {
+      const cleanup = postgres(adminUrl);
+      await cleanup.unsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+      await cleanup.end();
+    }
+  });
+
+  test("creates one installation-specific global Administrator on a fresh installation", async () => {
+    const databaseName = `portal_bootstrap_${crypto.randomUUID().replaceAll("-", "")}`;
+    const admin = postgres(adminUrl);
+    await admin.unsafe(`CREATE DATABASE "${databaseName}"`);
+    await admin.end();
+    const target = new URL(adminUrl);
+    target.pathname = `/${databaseName}`;
+    const options = {
+      host: target.hostname,
+      port: Number(target.port || "5432"),
+      database: databaseName,
+      user: decodeURIComponent(target.username),
+      password: decodeURIComponent(target.password) || crypto.randomUUID(),
+    };
+
+    try {
+      const database = await connectPortalDatabase(options);
+      const initialPassword = "a-fresh-install-bootstrap-password";
+      expect(await bootstrapAdministrator(database, initialPassword)).toBe(true);
+      expect(await bootstrapAdministrator(database, "a-different-bootstrap-password")).toBe(false);
+      const rows = await database.sql`SELECT id, username, password_hash, role, enabled, must_change, is_global_admin FROM users`;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ username: "admin", role: "administrator", enabled: true, must_change: true, is_global_admin: true });
+      expect(rows[0]?.password_hash).not.toBe(initialPassword);
+      expect(String(rows[0]?.password_hash)).toStartWith("scrypt$32768$8$1$");
+      const adminId = String(rows[0]?.id);
+      expect(await updateLocalUserAccess(database, adminId, { enabled: false })).toEqual({ ok: false, reason: "last_global_admin" });
+      expect(await updateLocalUserAccess(database, adminId, { isGlobalAdmin: false })).toEqual({ ok: false, reason: "last_global_admin" });
+      expect(await deleteLocalUser(database, adminId)).toEqual({ ok: false, reason: "last_global_admin" });
+
+      const app = createPortalApp({ database });
+      const initialLogin = await app.handle(new Request("http://portal.test/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ username: "admin", password: initialPassword }),
+      }));
+      expect(initialLogin.status).toBe(200);
+      const initialCookie = initialLogin.headers.get("set-cookie")!.split(";")[0]!;
+      await database.sql`UPDATE users SET enabled = false WHERE id = ${adminId}`;
+      const recoveredPassword = "a-recovered-install-bootstrap-password";
+      expect(await bootstrapAdministrator(database, recoveredPassword)).toBe(true);
+      const recovered = await database.sql`SELECT enabled, must_change, is_global_admin, password_hash FROM users WHERE id = ${adminId}`;
+      expect(recovered[0]).toMatchObject({ enabled: true, must_change: true, is_global_admin: true });
+      expect(recovered[0]?.password_hash).not.toBe(rows[0]?.password_hash);
+      expect((await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: initialCookie } }))).status).toBe(401);
+      const recoveryLogin = await app.handle(new Request("http://portal.test/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ username: "admin", password: recoveredPassword }),
+      }));
+      expect(recoveryLogin.status).toBe(200);
+      const recoveryCookie = recoveryLogin.headers.get("set-cookie")!.split(";")[0]!;
+      const recoveryBootstrap = await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: recoveryCookie } }));
+      expect((await recoveryBootstrap.json()).session).toMatchObject({ mustChange: true, permissions: [] });
+      await database.sql`INSERT INTO users (username, password_hash, role, enabled, must_change, is_global_admin) VALUES ('second-admin', ${await hashPassword("a-second-admin-test-password")}, 'administrator', true, false, true)`;
+      const secondAdmin = await database.sql`SELECT id FROM users WHERE username = 'second-admin'`;
+      const simultaneousChanges = await Promise.all([
+        updateLocalUserAccess(database, adminId, { enabled: false }),
+        updateLocalUserAccess(database, String(secondAdmin[0]?.id), { enabled: false }),
+      ]);
+      expect(simultaneousChanges.filter((result) => result.ok)).toHaveLength(1);
+      const activeAdminCount = await database.sql`SELECT count(*)::int AS count FROM users WHERE enabled = true AND is_global_admin = true`;
+      expect(activeAdminCount[0]?.count).toBe(1);
+      const remainingAdmin = await database.sql`SELECT id FROM users WHERE enabled = true AND is_global_admin = true`;
+      expect(await deleteLocalUser(database, String(remainingAdmin[0]?.id))).toEqual({ ok: false, reason: "last_global_admin" });
+      await database.close();
+    } finally {
+      const cleanup = postgres(adminUrl);
+      await cleanup.unsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+      await cleanup.end();
+    }
+  });
+
+  test("global Administrator can manage local users and revoke their sessions", async () => {
+    const databaseName = `portal_user_admin_${crypto.randomUUID().replaceAll("-", "")}`;
+    const admin = postgres(adminUrl);
+    await admin.unsafe(`CREATE DATABASE "${databaseName}"`);
+    await admin.end();
+    const target = new URL(adminUrl);
+    target.pathname = `/${databaseName}`;
+    const options = {
+      host: target.hostname,
+      port: Number(target.port || "5432"),
+      database: databaseName,
+      user: decodeURIComponent(target.username),
+      password: decodeURIComponent(target.password) || crypto.randomUUID(),
+    };
+
+    try {
+      const database = await connectPortalDatabase(options);
+      await bootstrapAdministrator(database, "a-user-admin-bootstrap-password");
+      await database.sql`UPDATE users SET must_change = false WHERE username = 'admin'`;
+      const app = createPortalApp({ database });
+      const adminLogin = await app.handle(new Request("http://portal.test/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ username: "admin", password: "a-user-admin-bootstrap-password" }),
+      }));
+      const adminCookie = adminLogin.headers.get("set-cookie")!.split(";")[0]!;
+      expect((await app.handle(new Request("http://portal.test/api/admin/users"))).status).toBe(401);
+      const protectedRole = await app.handle(new Request("http://portal.test/api/admin/users/1", {
+        method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ role: "operator" }),
+      }));
+      expect(protectedRole.status).toBe(409);
+      const crossOriginCreate = await app.handle(new Request("http://portal.test/api/admin/users", {
+        method: "POST", headers: { "content-type": "application/json", origin: "https://attacker.invalid", cookie: adminCookie },
+        body: JSON.stringify({ username: "blocked-user", password: "a-member-initial-password", role: "viewer" }),
+      }));
+      expect(crossOriginCreate.status).toBe(403);
+      const created = await app.handle(new Request("http://portal.test/api/admin/users", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ username: "member-one", password: "a-member-initial-password", role: "viewer" }),
+      }));
+      expect(created.status).toBe(201);
+      const member = (await created.json()).user as { id: string; username: string; role: string; mustChange: boolean; isGlobalAdmin: boolean };
+      expect(member).toMatchObject({ username: "member-one", role: "viewer", mustChange: true, isGlobalAdmin: false });
+      expect((await app.handle(new Request("http://portal.test/api/admin/users", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ username: "member-one", password: "a-member-initial-password", role: "viewer" }),
+      }))).status).toBe(409);
+
+      const updated = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}`, {
+        method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ username: "member-renamed", role: "operator" }),
+      }));
+      expect(updated.status).toBe(200);
+      expect((await updated.json()).user).toMatchObject({ username: "member-renamed", role: "operator" });
+      const listed = await app.handle(new Request("http://portal.test/api/admin/users", { headers: { cookie: adminCookie } }));
+      expect((await listed.json()).users).toHaveLength(2);
+
+      const memberLogin = await app.handle(new Request("http://portal.test/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ username: "member-renamed", password: "a-member-initial-password" }),
+      }));
+      expect(memberLogin.status).toBe(200);
+      const memberCookie = memberLogin.headers.get("set-cookie")!.split(";")[0]!;
+      expect((await app.handle(new Request("http://portal.test/api/admin/users", { headers: { cookie: memberCookie } }))).status).toBe(403);
+      const sessionsResponse = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/sessions`, { headers: { cookie: adminCookie } }));
+      const sessions = (await sessionsResponse.json()).sessions as { id: string; current: boolean }[];
+      expect(sessionsResponse.status).toBe(200);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]?.current).toBe(false);
+      const revoked = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/sessions/${sessions[0]?.id}`, {
+        method: "DELETE", headers: { origin: "http://portal.test", cookie: adminCookie },
+      }));
+      expect(revoked.status).toBe(200);
+      expect((await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: memberCookie } }))).status).toBe(401);
+
+      const issued = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/password-reset`, {
+        method: "POST", headers: { origin: "http://portal.test", cookie: adminCookie },
+      }));
+      expect(issued.status).toBe(200);
+      const token = (await issued.json()).token as string;
+      const reset = await app.handle(new Request("http://portal.test/api/auth/reset-password", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ token, newPassword: "a-member-reset-password", confirmPassword: "a-member-reset-password" }),
+      }));
+      expect(reset.status).toBe(200);
+      const disabled = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}`, {
+        method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ enabled: false }),
+      }));
+      expect(disabled.status).toBe(200);
+      const blockedLogin = await app.handle(new Request("http://portal.test/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ username: "member-renamed", password: "a-member-reset-password" }),
+      }));
+      expect(blockedLogin.status).toBe(401);
+      const adminUsers = (await app.handle(new Request("http://portal.test/api/admin/users", { headers: { cookie: adminCookie } }))).json();
+      const adminId = String((await adminUsers).users.find((user: { username: string }) => user.username === "admin").id);
+      const adminSessionsResponse = await app.handle(new Request(`http://portal.test/api/admin/users/${adminId}/sessions`, { headers: { cookie: adminCookie } }));
+      const adminSessions = (await adminSessionsResponse.json()).sessions as { id: string; current: boolean }[];
+      expect(adminSessions.some((session) => session.current)).toBe(true);
+      const selfRevoked = await app.handle(new Request(`http://portal.test/api/admin/users/${adminId}/sessions/${adminSessions.find((session) => session.current)?.id}`, {
+        method: "DELETE", headers: { origin: "http://portal.test", cookie: adminCookie },
+      }));
+      expect(selfRevoked.headers.get("set-cookie")).toContain("Max-Age=0");
+      expect((await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: adminCookie } }))).status).toBe(401);
+      const logout = await app.handle(new Request("http://portal.test/api/auth/logout", { method: "POST", headers: { origin: "http://portal.test", cookie: adminCookie } }));
+      expect(logout.status).toBe(200);
+      await database.close();
+    } finally {
+      const cleanup = postgres(adminUrl);
+      await cleanup.unsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+      await cleanup.end();
+    }
+  });
+
+  test("groups, multi-membership and role assignment enforce valid references and refresh sessions", async () => {
+    const databaseName = `portal_groups_${crypto.randomUUID().replaceAll("-", "")}`;
+    const admin = postgres(adminUrl);
+    await admin.unsafe(`CREATE DATABASE "${databaseName}"`);
+    await admin.end();
+    const target = new URL(adminUrl);
+    target.pathname = `/${databaseName}`;
+    const database = await connectPortalDatabase({ host: target.hostname, port: Number(target.port || "5432"), database: databaseName, user: decodeURIComponent(target.username), password: decodeURIComponent(target.password) || crypto.randomUUID() });
+    try {
+      await bootstrapAdministrator(database, "a-group-admin-bootstrap-password");
+      await database.sql`UPDATE users SET must_change = false WHERE username = 'admin'`;
+      const app = createPortalApp({ database });
+      const loginResponse = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "admin", password: "a-group-admin-bootstrap-password" }) }));
+      const cookie = loginResponse.headers.get("set-cookie")!.split(";")[0]!;
+      const memberResponse = await app.handle(new Request("http://portal.test/api/admin/users", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password", role: "viewer" }) }));
+      const member = (await memberResponse.json()).user as { id: string };
+      const groupA = await createPortalGroup(database, "Engineering Team", "Operators");
+      const groupB = await createPortalGroup(database, "On Call");
+      expect(groupA.ok).toBe(true);
+      expect(groupB.ok).toBe(true);
+      if (!groupA.ok || !groupB.ok) throw new Error("Group fixture creation failed.");
+      expect((await createPortalGroup(database, "Engineering Team")).reason).toBe("group_exists");
+      expect((await setPortalGroupMembership(database, groupA.group.id, member.id, true)).ok).toBe(true);
+      expect((await setPortalGroupMembership(database, groupB.group.id, member.id, true)).ok).toBe(true);
+      expect((await setPortalGroupMembership(database, "999999", member.id, true)).reason).toBe("not_found");
+      expect((await assignPortalUserRoles(database, member.id, ["viewer"])).ok).toBe(true);
+      const memberLogin = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
+      const memberCookie = memberLogin.headers.get("set-cookie")!.split(";")[0]!;
+      expect((await assignPortalGroupRoles(database, groupA.group.id, ["operator"])).ok).toBe(true);
+      expect((await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: memberCookie } }))).status).toBe(401);
+      expect((await assignPortalGroupRoles(database, groupB.group.id, ["missing-role"])).reason).toBe("unknown_role");
+      const userList = await app.handle(new Request("http://portal.test/api/admin/users", { headers: { cookie } }));
+      const users = (await userList.json()).users as { id: string; roles: string[] }[];
+      expect(users.find((user) => user.id === member.id)?.roles).toEqual(["operator", "viewer"]);
+      const groupList = await app.handle(new Request("http://portal.test/api/admin/groups", { headers: { cookie } }));
+      const groups = (await groupList.json()).groups as { id: string; memberCount: number; roles: string[] }[];
+      expect(groups.find((group) => group.id === groupA.group.id)).toMatchObject({ memberCount: 1, roles: ["operator"] });
+      const rolesList = await app.handle(new Request("http://portal.test/api/admin/roles", { headers: { cookie } }));
+      expect((await rolesList.json()).roles.map((role: { key: string }) => role.key)).toEqual(["operator", "viewer"]);
+      const unauthorizedLogin = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
+      const unauthorized = await app.handle(new Request("http://portal.test/api/admin/groups", { headers: { cookie: unauthorizedLogin.headers.get("set-cookie")!.split(";")[0]! } }));
+      expect(unauthorized.status).toBe(403);
+      const badRole = await app.handle(new Request(`http://portal.test/api/admin/users/${member.id}/roles`, { method: "PUT", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ roles: ["missing-role"] }) }));
+      expect(badRole.status).toBe(400);
+      await database.close();
     } finally {
       const cleanup = postgres(adminUrl);
       await cleanup.unsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);

@@ -73,6 +73,61 @@ const migrations: { version: string; name: string; statements: string[] }[] = [
       "CREATE INDEX IF NOT EXISTS portal_password_reset_user_idx ON portal_password_reset_tokens (user_id)",
     ],
   },
+  {
+    version: "0004",
+    name: "stable session identifiers for administration",
+    statements: [
+      "ALTER TABLE portal_auth_sessions ADD COLUMN IF NOT EXISTS id bigserial",
+      "CREATE UNIQUE INDEX IF NOT EXISTS portal_auth_sessions_id_idx ON portal_auth_sessions (id)",
+    ],
+  },
+  {
+    version: "0005",
+    name: "groups and normalized role assignments",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS portal_roles (
+        id bigserial PRIMARY KEY,
+        role_key text NOT NULL UNIQUE CHECK (role_key ~ '^[a-z][a-z0-9._-]{1,63}$'),
+        display_name text NOT NULL,
+        is_system boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      "INSERT INTO portal_roles (role_key, display_name, is_system) VALUES ('viewer', 'Viewer', true), ('operator', 'Operator', true) ON CONFLICT (role_key) DO NOTHING",
+      `CREATE TABLE IF NOT EXISTS portal_groups (
+        id bigserial PRIMARY KEY,
+        slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z][a-z0-9-]{1,62}$'),
+        name text NOT NULL UNIQUE,
+        description text NOT NULL DEFAULT '',
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS portal_user_roles (
+        user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role_id bigint NOT NULL REFERENCES portal_roles(id) ON DELETE RESTRICT,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (user_id, role_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS portal_group_memberships (
+        group_id bigint NOT NULL REFERENCES portal_groups(id) ON DELETE CASCADE,
+        user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (group_id, user_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS portal_group_roles (
+        group_id bigint NOT NULL REFERENCES portal_groups(id) ON DELETE CASCADE,
+        role_id bigint NOT NULL REFERENCES portal_roles(id) ON DELETE RESTRICT,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (group_id, role_id)
+      )`,
+      "CREATE INDEX IF NOT EXISTS portal_group_memberships_user_idx ON portal_group_memberships (user_id)",
+      "CREATE INDEX IF NOT EXISTS portal_group_roles_role_idx ON portal_group_roles (role_id)",
+      `INSERT INTO portal_user_roles (user_id, role_id)
+        SELECT u.id, r.id FROM users u JOIN portal_roles r ON r.role_key = u.role
+        WHERE u.is_global_admin = false AND u.role IN ('viewer', 'operator')
+        ON CONFLICT DO NOTHING`,
+    ],
+  },
 ];
 
 export async function connectPortalDatabase(options: DatabaseOptions): Promise<PortalDatabase> {
