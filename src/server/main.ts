@@ -9,21 +9,27 @@ const config = readRuntimeConfig(process.env);
 let oidc: PortalOidcClient | undefined;
 if (config.oidc) {
   let clientSecret = "";
-  try {
-    clientSecret = (await Bun.file(config.oidc.clientSecretFile).text()).trim();
-    oidc = await PortalOidcClient.discover({ ...config.oidc, clientSecret });
-    console.info("Portal Authentik OIDC provider discovery succeeded.");
-  } catch (error) {
-    const response = error instanceof Error && error.cause instanceof Response
-      ? error.cause
-      : undefined;
-    const responseDetail = response
-      ? ` HTTP ${response.status} from ${new URL(response.url).origin}${new URL(response.url).pathname}`
-      : "";
-    const detail = error instanceof Error
-      ? `${error.name}${"code" in error && typeof error.code === "string" ? ` (${error.code})` : ""}: ${error.message.replaceAll(clientSecret, "[redacted]")}${responseDetail}`
-      : `Unknown discovery error${responseDetail}`;
-    console.error(`Portal Authentik OIDC is unavailable; local sign-in remains enabled. ${detail}`);
+  for (let attempt = 1; attempt <= 6 && !oidc; attempt += 1) {
+    try {
+      clientSecret = (await Bun.file(config.oidc.clientSecretFile).text()).trim();
+      oidc = await PortalOidcClient.discover({ ...config.oidc, clientSecret });
+      console.info("Portal Authentik OIDC provider discovery succeeded.");
+    } catch (error) {
+      const response = error instanceof Error && error.cause instanceof Response
+        ? error.cause
+        : undefined;
+      const responseDetail = response
+        ? ` HTTP ${response.status} from ${new URL(response.url).origin}${new URL(response.url).pathname}`
+        : "";
+      const detail = error instanceof Error
+        ? `${error.name}${"code" in error && typeof error.code === "string" ? ` (${error.code})` : ""}: ${error.message.replaceAll(clientSecret, "[redacted]")}${responseDetail}`
+        : `Unknown discovery error${responseDetail}`;
+      console.error(`Portal Authentik OIDC discovery attempt ${attempt}/6 failed. ${detail}`);
+      if (attempt < 6) await Bun.sleep(Math.min(1_000 * 2 ** (attempt - 1), 8_000));
+    }
+  }
+  if (!oidc) {
+    console.error("Portal Authentik OIDC is unavailable; local sign-in remains enabled.");
   }
 }
 let database: PortalDatabase | undefined;
