@@ -2,7 +2,9 @@ import postgres from "postgres";
 import { expect, test } from "bun:test";
 import { connectPortalDatabase } from "../src/server/db/database";
 import { assignPortalGroupRoles, assignPortalUserRoles, authenticateExternalIdentity, bootstrapAdministrator, canUserAccessApplication, createExternalGroupMapping, createLocalUser, createPortalGroup, createPortalRole, currentUser, deleteExternalGroupMapping, deleteLocalUser, effectivePermissionSources, hashPassword, hasPermission, listLocalUserSessions, listLocalUsers, listPortalGroups, replaceApplicationGrants, setPortalGroupMembership, setPortalRolePermissions, updateLocalUserAccess } from "../src/server/auth";
+import { createUserWorkspace, deleteUserWorkspace, duplicateUserWorkspace, getWorkspaceState, reorderUserWorkspaces, selectUserWorkspace, updateUserWorkspace } from "../src/server/workspaces";
 import { createPortalApp } from "../src/server/app";
+import { listUserWorkspaces } from "../src/server/workspaces";
 
 const adminUrl = process.env.HANIX_PORTAL_TEST_ADMIN_URL;
 
@@ -40,7 +42,10 @@ if (adminUrl) {
 
       const first = await connectPortalDatabase(options);
       const firstRows = await first.sql`SELECT version FROM portal_schema_journal`;
-      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"]);
+      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"]);
+      const homeWorkspaces = await listUserWorkspaces(first, String((await first.sql`SELECT id FROM users WHERE username = 'existing-admin'`)[0]?.id));
+      expect(homeWorkspaces).toHaveLength(1);
+      expect(homeWorkspaces[0]).toMatchObject({ name: "Home", icon: "home", isHome: true, sortOrder: 0, layout: { version: 1, items: [] } });
       const existingUsers = await first.sql`SELECT username FROM users`;
       expect(existingUsers.map((row) => row.username)).toEqual(["existing-admin"]);
       const promoted = await first.sql`SELECT is_global_admin, must_change FROM users WHERE username = 'existing-admin'`;
@@ -112,7 +117,9 @@ if (adminUrl) {
       expect((await readyApp.handle(new Request("http://portal.test/health"))).status).toBe(503);
       const restarted = await connectPortalDatabase(options);
       const restartedRows = await restarted.sql`SELECT count(*)::int AS count FROM portal_schema_journal`;
-      expect(restartedRows[0]?.count).toBe(9);
+      expect(restartedRows[0]?.count).toBe(11);
+      const restartedHome = await listUserWorkspaces(restarted, String((await restarted.sql`SELECT id FROM users WHERE username = 'existing-admin'`)[0]?.id));
+      expect(restartedHome.map((workspace) => workspace.id)).toEqual(homeWorkspaces.map((workspace) => workspace.id));
       await restarted.close();
     } finally {
       const cleanup = postgres(adminUrl);
@@ -147,6 +154,7 @@ if (adminUrl) {
       expect(rows[0]?.password_hash).not.toBe(initialPassword);
       expect(String(rows[0]?.password_hash)).toStartWith("scrypt$32768$8$1$");
       const adminId = String(rows[0]?.id);
+      expect(await listUserWorkspaces(database, adminId)).toMatchObject([{ name: "Home", isHome: true }]);
       expect(await updateLocalUserAccess(database, adminId, { enabled: false })).toEqual({ ok: false, reason: "last_global_admin" });
       expect(await updateLocalUserAccess(database, adminId, { isGlobalAdmin: false })).toEqual({ ok: false, reason: "last_global_admin" });
       expect(await deleteLocalUser(database, adminId)).toEqual({ ok: false, reason: "last_global_admin" });
@@ -172,9 +180,12 @@ if (adminUrl) {
       expect(recoveryLogin.status).toBe(200);
       const recoveryCookie = recoveryLogin.headers.get("set-cookie")!.split(";")[0]!;
       const recoveryBootstrap = await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: recoveryCookie } }));
-      expect((await recoveryBootstrap.json()).session).toMatchObject({ mustChange: true, permissions: [] });
+      const recoveryBootstrapData = await recoveryBootstrap.json();
+      expect(recoveryBootstrapData.session).toMatchObject({ mustChange: true, permissions: [] });
+      expect(recoveryBootstrapData.workspaces).toMatchObject([{ name: "Home", isHome: true, layout: { version: 1, items: [] } }]);
       await database.sql`INSERT INTO users (username, password_hash, role, enabled, must_change, is_global_admin) VALUES ('second-admin', ${await hashPassword("a-second-admin-test-password")}, 'administrator', true, false, true)`;
       const secondAdmin = await database.sql`SELECT id FROM users WHERE username = 'second-admin'`;
+      expect(await listUserWorkspaces(database, String(secondAdmin[0]?.id))).toMatchObject([{ name: "Home", isHome: true }]);
       const simultaneousChanges = await Promise.all([
         updateLocalUserAccess(database, adminId, { enabled: false }),
         updateLocalUserAccess(database, String(secondAdmin[0]?.id), { enabled: false }),
@@ -184,6 +195,126 @@ if (adminUrl) {
       expect(activeAdminCount[0]?.count).toBe(1);
       const remainingAdmin = await database.sql`SELECT id FROM users WHERE enabled = true AND is_global_admin = true`;
       expect(await deleteLocalUser(database, String(remainingAdmin[0]?.id))).toEqual({ ok: false, reason: "last_global_admin" });
+      await database.close();
+    } finally {
+      const cleanup = postgres(adminUrl);
+      await cleanup.unsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+      await cleanup.end();
+    }
+  });
+
+  test("workspace CRUD is owner-scoped, keeps Home reserved and persists selection", async () => {
+    const databaseName = `portal_workspaces_${crypto.randomUUID().replaceAll("-", "")}`;
+    const admin = postgres(adminUrl);
+    await admin.unsafe(`CREATE DATABASE "${databaseName}"`);
+    await admin.end();
+    const target = new URL(adminUrl);
+    target.pathname = `/${databaseName}`;
+    const databaseOptions = {
+      host: target.hostname,
+      port: Number(target.port || "5432"),
+      database: databaseName,
+      user: decodeURIComponent(target.username),
+      password: decodeURIComponent(target.password) || crypto.randomUUID(),
+    };
+    const database = await connectPortalDatabase(databaseOptions);
+    try {
+      const initialPassword = "workspace-admin-test-password";
+      expect(await bootstrapAdministrator(database, initialPassword)).toBe(true);
+      await database.sql`UPDATE users SET must_change = false WHERE username = 'admin'`;
+      const app = createPortalApp({ database });
+      const adminLogin = await app.handle(new Request("http://portal.test/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ username: "admin", password: initialPassword }),
+      }));
+      const adminCookie = adminLogin.headers.get("set-cookie")!.split(";")[0]!;
+      const initial = await getWorkspaceState(database, String((await database.sql`SELECT id FROM users WHERE username = 'admin'`)[0]?.id));
+      expect(initial.workspaces).toMatchObject([{ name: "Home", isHome: true }]);
+      expect(initial.selectedWorkspaceId).toBe(initial.workspaces[0]?.id);
+
+      const crossOrigin = await app.handle(new Request("http://portal.test/api/workspaces", {
+        method: "POST", headers: { "content-type": "application/json", origin: "https://attacker.invalid", cookie: adminCookie },
+        body: JSON.stringify({ name: "Cross-origin", icon: "folder" }),
+      }));
+      expect(crossOrigin.status).toBe(403);
+
+      const createdResponse = await app.handle(new Request("http://portal.test/api/workspaces", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ name: "Engineering", icon: "code" }),
+      }));
+      expect(createdResponse.status).toBe(201);
+      const engineering = (await createdResponse.json()).workspace as { id: string; name: string; icon: string };
+      expect(engineering).toMatchObject({ name: "Engineering", icon: "code" });
+      const duplicateName = await app.handle(new Request("http://portal.test/api/workspaces", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ name: "engineering", icon: "folder" }),
+      }));
+      expect(duplicateName.status).toBe(409);
+      const invalidIcon = await app.handle(new Request("http://portal.test/api/workspaces", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ name: "Invalid icon", icon: "../../etc/passwd" }),
+      }));
+      expect(invalidIcon.status).toBe(400);
+      const renameHome = await app.handle(new Request(`http://portal.test/api/workspaces/${initial.workspaces[0]!.id}`, {
+        method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ name: "Renamed Home" }),
+      }));
+      expect(renameHome.status).toBe(403);
+
+      const duplicate = await app.handle(new Request(`http://portal.test/api/workspaces/${engineering.id}/duplicate`, {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({}),
+      }));
+      expect(duplicate.status).toBe(201);
+      const copy = (await duplicate.json()).workspace as { id: string; name: string; icon: string };
+      expect(copy).toMatchObject({ name: "Engineering copy", icon: "code" });
+      const update = await app.handle(new Request(`http://portal.test/api/workspaces/${copy.id}`, {
+        method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ name: "Operations", icon: "server" }),
+      }));
+      expect((await update.json()).workspace).toMatchObject({ name: "Operations", icon: "server" });
+      const order = await app.handle(new Request("http://portal.test/api/workspaces/order", {
+        method: "PUT", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ workspaceIds: [initial.workspaces[0]!.id, copy.id, engineering.id] }),
+      }));
+      expect((await order.json()).workspaces.map((workspace: { id: string }) => workspace.id)).toEqual([initial.workspaces[0]!.id, copy.id, engineering.id]);
+      const selected = await app.handle(new Request(`http://portal.test/api/workspaces/${copy.id}/select`, {
+        method: "PUT", headers: { origin: "http://portal.test", cookie: adminCookie },
+      }));
+      expect(await selected.json()).toEqual({ selectedWorkspaceId: copy.id });
+      const selectedBootstrap = await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: adminCookie } }));
+      expect((await selectedBootstrap.json()).selectedWorkspaceId).toBe(copy.id);
+      const restartedDatabase = await connectPortalDatabase(databaseOptions);
+      const restartedState = await getWorkspaceState(restartedDatabase, String((await restartedDatabase.sql`SELECT id FROM users WHERE username = 'admin'`)[0]?.id));
+      expect(restartedState.selectedWorkspaceId).toBe(copy.id);
+      await restartedDatabase.close();
+      const homeDelete = await app.handle(new Request(`http://portal.test/api/workspaces/${initial.workspaces[0]!.id}`, {
+        method: "DELETE", headers: { origin: "http://portal.test", cookie: adminCookie },
+      }));
+      expect(homeDelete.status).toBe(403);
+
+      const otherCreated = await createLocalUser(database, "workspace-owner", "a-workspace-owner-test-password", "viewer");
+      if (!otherCreated.ok) throw new Error("The isolated workspace owner fixture could not be created.");
+      await database.sql`UPDATE users SET must_change = false WHERE id = ${otherCreated.user.id}`;
+      const otherLogin = await app.handle(new Request("http://portal.test/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
+        body: JSON.stringify({ username: "workspace-owner", password: "a-workspace-owner-test-password" }),
+      }));
+      const otherCookie = otherLogin.headers.get("set-cookie")!.split(";")[0]!;
+      expect((await (await app.handle(new Request("http://portal.test/api/workspaces", { headers: { cookie: otherCookie } }))).json()).workspaces).toMatchObject([{ name: "Home", isHome: true }]);
+      const hiddenFromOther = await app.handle(new Request(`http://portal.test/api/workspaces/${engineering.id}`, {
+        method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: otherCookie },
+        body: JSON.stringify({ name: "Private edit" }),
+      }));
+      expect(hiddenFromOther.status).toBe(404);
+
+      const removed = await app.handle(new Request(`http://portal.test/api/workspaces/${copy.id}`, {
+        method: "DELETE", headers: { origin: "http://portal.test", cookie: adminCookie },
+      }));
+      expect(removed.status).toBe(200);
+      const afterRemoval = await getWorkspaceState(database, String((await database.sql`SELECT id FROM users WHERE username = 'admin'`)[0]?.id));
+      expect(afterRemoval.selectedWorkspaceId).toBe(initial.workspaces[0]?.id);
+      expect(afterRemoval.workspaces.map((workspace) => workspace.id)).toEqual([initial.workspaces[0]?.id, engineering.id]);
       await database.close();
     } finally {
       const cleanup = postgres(adminUrl);
@@ -318,7 +449,9 @@ if (adminUrl) {
     try {
       await bootstrapAdministrator(database, "a-group-admin-bootstrap-password");
       await database.sql`UPDATE users SET must_change = false WHERE username = 'admin'`;
-      const app = createPortalApp({ database });
+      const app = createPortalApp({ database, appDirectory: { list: async () => [
+        { id: "notes", name: "Notes", description: "Managed notes", url: "https://notes.example.test", version: "1.2.3", state: "healthy" },
+      ] } });
       const loginResponse = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "admin", password: "a-group-admin-bootstrap-password" }) }));
       const cookie = loginResponse.headers.get("set-cookie")!.split(";")[0]!;
       const adminUser = (await currentUser(database, new Request("http://portal.test", { headers: { cookie } })))!;
@@ -361,6 +494,8 @@ if (adminUrl) {
       const memberPermissionUser = (await currentUser(database, new Request("http://portal.test", { headers: { cookie: memberCurrentCookie } })))!;
       expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "access")).toBe(true);
       expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "lifecycle")).toBe(true);
+      const memberDirectory = await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: memberCurrentCookie } }));
+      expect((await memberDirectory.json())).toMatchObject({ applicationsAvailable: true, applications: [{ id: "notes", url: "https://notes.example.test" }] });
       const allowedRoute = await app.handle(new Request("http://portal.test/api/applications/notes/authorize", { headers: { cookie: memberCurrentCookie } }));
       expect(allowedRoute.status).toBe(200);
       expect(allowedRoute.headers.get("cache-control")).toBe("no-store");
@@ -383,6 +518,10 @@ if (adminUrl) {
       expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "access")).toBe(false);
       expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "lifecycle")).toBe(false);
       expect((await app.handle(new Request("http://portal.test/api/applications/notes/authorize", { headers: { cookie: memberCurrentCookie } }))).status).toBe(403);
+      const memberAfterRevoke = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
+      const memberAfterRevokeCookie = memberAfterRevoke.headers.get("set-cookie")!.split(";")[0]!;
+      const revokedDirectory = await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: memberAfterRevokeCookie } }));
+      expect((await revokedDirectory.json())).toMatchObject({ applicationsAvailable: true, applications: [] });
       const userList = await app.handle(new Request("http://portal.test/api/admin/users", { headers: { cookie } }));
       const users = (await userList.json()).users as { id: string; roles: string[] }[];
       expect(users.find((user) => user.id === member.id)?.roles).toEqual(["notes-reader", "operator", "viewer"]);
@@ -429,6 +568,8 @@ if (adminUrl) {
       expect((await listPortalGroups(database)).find((group) => group.id === groupA.group.id)?.members).toContain(externalLogin.user.id);
       expect(await canUserAccessApplication(database, mappedLogin.user, "notes", "access")).toBe(true);
       const mappedCurrentCookie = mappedLogin.cookie.split(";")[0]!;
+      expect((await currentUser(database, new Request("https://portal.test", { headers: { cookie: mappedCurrentCookie } })))?.id).toBe(externalLogin.user.id);
+      expect((await currentUser(database, new Request("https://portal.test", { headers: { cookie: mappedCurrentCookie } })))?.id).not.toBe(localNamedAccount.user.id);
       const unmappedLogin = await authenticateExternalIdentity(database, { ...externalClaims, groups: [] }, true);
       if (!unmappedLogin.ok) throw new Error("External group removal could not be synchronized.");
       expect(unmappedLogin.user.roles).not.toContain("notes-reader");
@@ -437,6 +578,8 @@ if (adminUrl) {
       expect(await createExternalGroupMapping(database, externalClaims.issuer, "bad\nclaim", groupA.group.id)).toMatchObject({ ok: false, reason: "invalid_mapping" });
       expect(await createExternalGroupMapping(database, externalClaims.issuer, "unknown-target", "999999999999")).toMatchObject({ ok: false, reason: "group_not_found" });
       expect(await authenticateExternalIdentity(database, { ...externalClaims, groups: Array.from({ length: 101 }, (_, index) => `group-${index}`) }, true)).toMatchObject({ ok: false, reason: "invalid_identity" });
+      expect(await authenticateExternalIdentity(database, { ...externalClaims, groups: ["engineering\nadmin"] }, true)).toMatchObject({ ok: false, reason: "invalid_identity" });
+      expect(await authenticateExternalIdentity(database, { ...externalClaims, issuer: "https://user:password@auth.example.test/application/o/portal/" }, true)).toMatchObject({ ok: false, reason: "invalid_identity" });
       if (groupMapping.ok) expect(await deleteExternalGroupMapping(database, externalClaims.issuer, groupMapping.id)).toBe(true);
       expect((await currentUser(database, new Request("https://portal.test", { headers: { cookie: mappedCurrentCookie } })))?.roles).not.toContain("notes-reader");
       const oidcApp = createPortalApp({ database, oidc: {
@@ -481,8 +624,12 @@ if (adminUrl) {
       const differentIssuer = await authenticateExternalIdentity(database, { ...externalClaims, issuer: "https://other.example.test/application/o/portal/" }, true);
       if (!differentIssuer.ok) throw new Error("A distinct issuer and subject should provision a separate identity.");
       expect(differentIssuer.user.id).not.toBe(externalLogin.user.id);
+      const differentIssuerCookie = differentIssuer.cookie.split(";")[0]!;
+      expect((await currentUser(database, new Request("https://portal.test", { headers: { cookie: differentIssuerCookie } })))?.id).toBe(differentIssuer.user.id);
+      expect((await currentUser(database, new Request("https://portal.test", { headers: { cookie: differentIssuerCookie } })))?.id).not.toBe(externalLogin.user.id);
       expect(differentIssuer.user.isGlobalAdmin).toBe(false);
       expect((await updateLocalUserAccess(database, externalLogin.user.id, { enabled: false })).ok).toBe(true);
+      expect(await currentUser(database, new Request("https://portal.test", { headers: { cookie: externalCookie } }))).toBeNull();
       expect(await authenticateExternalIdentity(database, externalClaims, true)).toMatchObject({ ok: false, reason: "disabled" });
       expect(await authenticateExternalIdentity(database, { issuer: "http://auth.example.test/", subject: "unsafe" }, true)).toMatchObject({ ok: false, reason: "invalid_identity" });
       await database.close();

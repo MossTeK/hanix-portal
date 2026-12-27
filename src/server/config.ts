@@ -4,6 +4,7 @@ export interface RuntimeConfig {
   mode: "development" | "production" | "test";
   webRoot: string;
   publicOrigin: string | null;
+  appDirectoryUrl: string | null;
   oidc: {
     issuer: string;
     clientId: string;
@@ -38,6 +39,7 @@ export function readRuntimeConfig(
   const issuer = env.HANIX_PORTAL_OIDC_ISSUER?.trim() ?? "";
   const clientId = env.HANIX_PORTAL_OIDC_CLIENT_ID?.trim() ?? "";
   const redirectUri = env.HANIX_PORTAL_OIDC_REDIRECT_URI?.trim() ?? "";
+  const appDirectoryUrl = env.HANIX_PORTAL_APP_DIRECTORY_URL?.trim() ?? "";
   const configuredOidc = [issuer, clientId, redirectUri].some(Boolean);
   const credentialDirectory = env.CREDENTIALS_DIRECTORY?.trim() ?? "";
   if (configuredOidc && (!issuer || !clientId || !redirectUri || !credentialDirectory)) {
@@ -57,6 +59,16 @@ export function readRuntimeConfig(
       throw new Error("Portal OIDC redirect URI must use the configured public Portal origin.");
     }
   }
+  if (appDirectoryUrl) {
+    const directoryUrl = new URL(appDirectoryUrl);
+    const parts = directoryUrl.hostname.split(".").map(Number);
+    const privateIpv4 = parts.length === 4
+      && parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)
+      && (parts[0] === 10 || parts[0] === 127 || (parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31) || (parts[0] === 192 && parts[1] === 168));
+    if (directoryUrl.protocol !== "http:" || !privateIpv4 || directoryUrl.username || directoryUrl.password || directoryUrl.pathname !== "/v1/app-directory" || directoryUrl.search || directoryUrl.hash) {
+      throw new Error("HANIX_PORTAL_APP_DIRECTORY_URL must be a private HaNix controller directory URL.");
+    }
+  }
 
   return {
     host: env.HANIX_PORTAL_HOST ?? "127.0.0.1",
@@ -64,6 +76,7 @@ export function readRuntimeConfig(
     mode,
     webRoot: env.HANIX_PORTAL_WEB_ROOT ?? "dist/client",
     publicOrigin: env.HANIX_PORTAL_PUBLIC_ORIGIN ?? null,
+    appDirectoryUrl: appDirectoryUrl || null,
     oidc: configuredOidc ? {
       issuer,
       clientId,

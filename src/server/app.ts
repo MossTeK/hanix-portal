@@ -4,13 +4,16 @@ import { healthModule } from "./modules/health";
 import { PortalError, toApiProblem } from "./errors";
 import type { PortalDatabase } from "./db/database";
 import type { OidcTransaction, VerifiedOidcIdentity } from "./oidc";
+import type { ApplicationDirectoryProvider } from "./application-directory";
 import { assignPortalGroupRoles, assignPortalUserRoles, authenticateExternalIdentity, canUserAccessApplication, changePassword, clearSessionCookie, createExternalGroupMapping, createLocalUser, createPortalGroup, createPortalRole, currentUser, deleteExternalGroupMapping, effectivePermissionSources, hasPermission, issuePasswordReset, listApplicationGrants, listExternalGroupMappings, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, replaceApplicationGrants, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
+import { createUserWorkspace, deleteUserWorkspace, duplicateUserWorkspace, getWorkspaceState, reorderUserWorkspaces, selectUserWorkspace, updateUserWorkspace } from "./workspaces";
 
 export interface CreatePortalAppOptions {
   serveClient?: boolean;
   webRoot?: string;
   database?: PortalDatabase;
   oidc?: PortalOidcFlow;
+  appDirectory?: ApplicationDirectoryProvider;
 }
 
 export interface PortalOidcFlow {
@@ -51,6 +54,21 @@ async function requireUserAdministrator(database: PortalDatabase, request: Reque
   if (user.mustChange) throw new PortalError(403, "forbidden", "Change the temporary password before administering Portal accounts.");
   if (!hasPermission(user, "identity.users.read")) throw new PortalError(403, "forbidden", "You do not have permission to manage Portal accounts.");
   return user;
+}
+
+async function requireWorkspaceUser(database: PortalDatabase, request: Request, mutate = false) {
+  const user = await currentUser(database, request);
+  if (!user) throw new PortalError(401, "unauthorized", "Sign in to use workspaces.");
+  if (user.mustChange && mutate) throw new PortalError(403, "forbidden", "Change the temporary password before editing workspaces.");
+  if (!hasPermission(user, "workspace.read")) throw new PortalError(403, "forbidden", "You do not have permission to use workspaces.");
+  return user;
+}
+
+function workspaceProblem(reason: "invalid" | "duplicate" | "not_found" | "home_reserved") {
+  const status = reason === "not_found" ? 404 : reason === "duplicate" ? 409 : reason === "home_reserved" ? 403 : 400;
+  const code = reason === "not_found" ? "not_found" : reason === "duplicate" ? "conflict" : reason === "home_reserved" ? "forbidden" : "bad_request";
+  const detail = reason === "not_found" ? "The selected workspace does not exist." : reason === "duplicate" ? "A workspace with that name already exists." : reason === "home_reserved" ? "The default Home workspace cannot be renamed or deleted." : "Select a valid workspace name, icon or order.";
+  return new PortalError(status, code, detail);
 }
 
 export function createPortalApp(options: CreatePortalAppOptions = {}) {
@@ -139,23 +157,114 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
         return { status: 401, code: "unauthorized", title: "Sign in required", detail: "Sign in to load your HaNix Portal session.", retryable: false };
       }
       set.headers["cache-control"] = "no-store";
+      const workspaceState = await getWorkspaceState(options.database, user.id);
+      let applications = [] as Awaited<ReturnType<ApplicationDirectoryProvider["list"]>>;
+      let applicationsAvailable = false;
+      if (options.appDirectory) {
+        try {
+          applicationsAvailable = true;
+          const catalog = await options.appDirectory.list();
+          if (!user.mustChange) {
+            for (const application of catalog) {
+              if (await canUserAccessApplication(options.database, user, application.id, "access")) {
+                applications.push(application);
+              }
+            }
+          }
+        } catch {
+          applicationsAvailable = false;
+          applications = [];
+        }
+      }
       return {
         session: { username: user.username, displayName: user.displayName, permissions: user.mustChange ? [] : user.permissions, mustChange: user.mustChange },
-        applications: [],
-        workspaces: [],
+        applications,
+        applicationsAvailable,
+        ...workspaceState,
       };
     }, { detail: { summary: "Authenticated Portal bootstrap" } })
+    .get("/api/workspaces", async ({ request, set }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal workspace storage is unavailable.");
+      const user = await requireWorkspaceUser(options.database, request);
+      set.headers["cache-control"] = "no-store";
+      return await getWorkspaceState(options.database, user.id);
+    }, { detail: { summary: "List the current user's saved workspaces and selection" } })
+    .post("/api/workspaces", async ({ request, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This workspace request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal workspace storage is unavailable.");
+      const user = await requireWorkspaceUser(options.database, request, true);
+      const input = body as { name?: unknown; icon?: unknown };
+      const result = await createUserWorkspace(options.database, user.id, input?.name, input?.icon);
+      if (!result.ok) throw workspaceProblem(result.reason);
+      set.status = 201; set.headers["cache-control"] = "no-store";
+      return { workspace: result.value };
+    }, { detail: { summary: "Create a private saved workspace" } })
+    .patch("/api/workspaces/:workspaceId", async ({ request, set, params, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This workspace request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal workspace storage is unavailable.");
+      const user = await requireWorkspaceUser(options.database, request, true);
+      const result = await updateUserWorkspace(options.database, user.id, params.workspaceId, body as { name?: unknown; icon?: unknown });
+      if (!result.ok) throw workspaceProblem(result.reason);
+      set.headers["cache-control"] = "no-store";
+      return { workspace: result.value };
+    }, { detail: { summary: "Rename a saved workspace or assign its icon" } })
+    .post("/api/workspaces/:workspaceId/duplicate", async ({ request, set, params, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This workspace request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal workspace storage is unavailable.");
+      const user = await requireWorkspaceUser(options.database, request, true);
+      const input = body as { name?: unknown } | undefined;
+      const result = await duplicateUserWorkspace(options.database, user.id, params.workspaceId, input?.name);
+      if (!result.ok) throw workspaceProblem(result.reason);
+      set.status = 201; set.headers["cache-control"] = "no-store";
+      return { workspace: result.value };
+    }, { detail: { summary: "Duplicate a workspace and its saved layout" } })
+    .put("/api/workspaces/order", async ({ request, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This workspace request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal workspace storage is unavailable.");
+      const user = await requireWorkspaceUser(options.database, request, true);
+      const input = body as { workspaceIds?: unknown };
+      const result = await reorderUserWorkspaces(options.database, user.id, input?.workspaceIds);
+      if (!result.ok) throw workspaceProblem(result.reason);
+      set.headers["cache-control"] = "no-store";
+      return { workspaces: result.value };
+    }, { detail: { summary: "Save the current user's workspace order" } })
+    .put("/api/workspaces/:workspaceId/select", async ({ request, set, params }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This workspace request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal workspace storage is unavailable.");
+      const user = await requireWorkspaceUser(options.database, request, true);
+      const result = await selectUserWorkspace(options.database, user.id, params.workspaceId);
+      if (!result.ok) throw workspaceProblem(result.reason);
+      set.headers["cache-control"] = "no-store";
+      return result.value;
+    }, { detail: { summary: "Persist the selected workspace" } })
+    .delete("/api/workspaces/:workspaceId", async ({ request, set, params }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This workspace request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal workspace storage is unavailable.");
+      const user = await requireWorkspaceUser(options.database, request, true);
+      const result = await deleteUserWorkspace(options.database, user.id, params.workspaceId);
+      if (!result.ok) throw workspaceProblem(result.reason);
+      set.headers["cache-control"] = "no-store";
+      return { ok: true };
+    }, { detail: { summary: "Delete a saved workspace without affecting its installed applications" } })
     .get("/api/applications/:applicationId/authorize", async ({ request, set, params, query }) => {
       if (!options.database) throw new PortalError(503, "unavailable", "Portal application authorization is unavailable.");
       const user = await currentUser(options.database, request);
       if (!user) throw new PortalError(401, "unauthorized", "Sign in to access this application.");
       if (user.mustChange) throw new PortalError(403, "forbidden", "Change the temporary password before opening applications.");
+      if (!options.appDirectory) throw new PortalError(503, "unavailable", "The HaNix application directory is unavailable.");
       if (!/^[a-z][a-z0-9-]{1,62}$/.test(params.applicationId)) throw new PortalError(404, "not_found", "This application is not available.");
       const capability = query.capability ?? "access";
       if (capability !== "access" && capability !== "lifecycle") throw new PortalError(400, "bad_request", "The requested application capability is invalid.");
+      let application;
+      try {
+        application = (await options.appDirectory.list()).find((item) => item.id === params.applicationId);
+      } catch {
+        throw new PortalError(503, "unavailable", "The HaNix application directory is unavailable.");
+      }
+      if (!application) throw new PortalError(404, "not_found", "This application is not currently available.");
       if (!await canUserAccessApplication(options.database, user, params.applicationId, capability)) throw new PortalError(403, "forbidden", "You do not have this application capability.");
       set.headers["cache-control"] = "no-store";
-      return { applicationId: params.applicationId, capability, allowed: true };
+      return { applicationId: params.applicationId, capability, allowed: true, url: application.url };
     }, { detail: { summary: "Authorize an application access or lifecycle request" } })
     .get("/api/admin/users", async ({ request, set }) => {
       if (!options.database) throw new PortalError(503, "unavailable", "Portal account storage is unavailable.");

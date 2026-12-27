@@ -7,7 +7,9 @@ import { previewApplications, previewSession, previewWorkspaces } from "./dev-fi
 interface PortalBootstrap {
   session: PortalSession;
   applications: PortalApplication[];
+  applicationsAvailable: boolean;
   workspaces: PortalWorkspace[];
+  selectedWorkspaceId: string;
 }
 
 interface SessionResponse { username: string; displayName: string; permissions: string[]; mustChange?: boolean }
@@ -15,12 +17,14 @@ interface SessionResponse { username: string; displayName: string; permissions: 
 const empty: PortalBootstrap = {
   session: { username: "", displayName: "", permissions: [] },
   applications: [],
+  applicationsAvailable: false,
   workspaces: [],
+  selectedWorkspaceId: "",
 };
 
 export function App() {
   const [data, setData] = useState<PortalBootstrap>(import.meta.env.DEV
-    ? { session: previewSession, applications: previewApplications, workspaces: previewWorkspaces }
+    ? { session: previewSession, applications: previewApplications, applicationsAvailable: true, workspaces: previewWorkspaces, selectedWorkspaceId: previewWorkspaces[0]?.id ?? "" }
     : empty);
   const [state, setState] = useState<StateKind>(import.meta.env.DEV ? "ready" : "loading");
   const [detail, setDetail] = useState("Sign in to load your Portal session.");
@@ -50,6 +54,24 @@ export function App() {
       setState("offline");
       setDetail(error instanceof Error ? error.message : "The Portal service could not be reached.");
     }
+  }
+
+  async function refreshWorkspaces() {
+    const response = await fetch("/api/workspaces", { credentials: "same-origin" });
+    const result = await response.json() as { workspaces?: PortalWorkspace[]; selectedWorkspaceId?: string; detail?: string };
+    if (!response.ok || !result.workspaces || !result.selectedWorkspaceId) throw new Error(result.detail ?? "Could not load saved workspaces.");
+    setData((current) => ({ ...current, workspaces: result.workspaces!, selectedWorkspaceId: result.selectedWorkspaceId! }));
+  }
+
+  async function workspaceAction(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) {
+    const response = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    const result = await response.json() as { detail?: string };
+    if (!response.ok) throw new Error(result.detail ?? "The workspace change could not be saved.");
+    await refreshWorkspaces();
   }
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>, action: "login" | "change-password" | "reset-password") {
@@ -118,7 +140,18 @@ export function App() {
 
   if (state === "denied" && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} oidcEnabled={oidcEnabled} mode={resetting ? "reset-password" : "login"} resetComplete={resetComplete} onReset={() => { setAuthError(""); setResetting(true); }} onBackToLogin={() => { setAuthError(""); setResetting(false); }} onSubmit={(event) => void submitAuth(event, resetting ? "reset-password" : "login")} />;
   if (mustChange && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} oidcEnabled={false} mode="change-password" username={data.session.username} onSubmit={(event) => void submitAuth(event, "change-password")} />;
-  return <PortalShell session={data.session} applications={data.applications} workspaces={data.workspaces} apiState={{ kind: state, detail }} onRetry={() => void load()} onSignOut={() => void signOut()} />;
+  return <PortalShell
+    session={data.session}
+    applications={data.applications}
+    applicationsAvailable={data.applicationsAvailable}
+    workspaces={data.workspaces}
+    selectedWorkspaceId={data.selectedWorkspaceId}
+    onWorkspaceAction={workspaceAction}
+    onSelectWorkspace={(id) => workspaceAction(`/api/workspaces/${encodeURIComponent(id)}/select`, "PUT")}
+    apiState={{ kind: state, detail }}
+    onRetry={() => void load()}
+    onSignOut={() => void signOut()}
+  />;
 }
 
 function AuthPage({ mode, username, error, busy, oidcEnabled, resetComplete = false, onReset, onBackToLogin, onSubmit }: { mode: "login" | "change-password" | "reset-password"; username?: string; error: string; busy: boolean; oidcEnabled: boolean; resetComplete?: boolean; onReset?: () => void; onBackToLogin?: () => void; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {

@@ -226,6 +226,72 @@ const migrations: { version: string; name: string; statements: string[] }[] = [
       "CREATE INDEX IF NOT EXISTS portal_external_group_memberships_group_idx ON portal_external_group_memberships (group_id)",
     ],
   },
+  {
+    version: "0010",
+    name: "persistent default Home workspaces",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS portal_workspaces (
+        id bigserial PRIMARY KEY,
+        user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 64),
+        icon text NOT NULL DEFAULT 'home' CHECK (length(icon) BETWEEN 1 AND 64),
+        is_home boolean NOT NULL DEFAULT false,
+        sort_order integer NOT NULL DEFAULT 0,
+        layout jsonb NOT NULL DEFAULT '{"version":1,"items":[]}'::jsonb CHECK (jsonb_typeof(layout) = 'object'),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      "CREATE UNIQUE INDEX IF NOT EXISTS portal_workspaces_one_home_per_user_idx ON portal_workspaces (user_id) WHERE is_home",
+      `CREATE OR REPLACE FUNCTION portal_create_default_home_workspace() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO portal_workspaces (user_id, name, icon, is_home, sort_order)
+          VALUES (NEW.id, 'Home', 'home', true, 0)
+          ON CONFLICT DO NOTHING;
+          RETURN NEW;
+        END;
+        $$`,
+      "DROP TRIGGER IF EXISTS portal_users_create_home_workspace ON users",
+      "CREATE TRIGGER portal_users_create_home_workspace AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION portal_create_default_home_workspace()",
+      `INSERT INTO portal_workspaces (user_id, name, icon, is_home, sort_order)
+        SELECT id, 'Home', 'home', true, 0 FROM users
+        ON CONFLICT DO NOTHING`,
+      "CREATE INDEX IF NOT EXISTS portal_workspaces_user_order_idx ON portal_workspaces (user_id, is_home DESC, sort_order, id)",
+    ],
+  },
+  {
+    version: "0011",
+    name: "workspace selection and ownership constraints",
+    statements: [
+      "ALTER TABLE portal_workspaces ADD CONSTRAINT portal_workspaces_user_id_unique UNIQUE (user_id, id)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS portal_workspaces_user_name_unique_idx ON portal_workspaces (user_id, lower(name))",
+      `CREATE TABLE IF NOT EXISTS portal_workspace_preferences (
+        user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        selected_workspace_id bigint,
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        FOREIGN KEY (user_id, selected_workspace_id)
+          REFERENCES portal_workspaces (user_id, id)
+          ON DELETE SET NULL (selected_workspace_id)
+      )`,
+      `INSERT INTO portal_workspace_preferences (user_id, selected_workspace_id)
+        SELECT user_id, id FROM portal_workspaces WHERE is_home
+        ON CONFLICT (user_id) DO NOTHING`,
+      `CREATE OR REPLACE FUNCTION portal_create_default_home_workspace() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        DECLARE home_id bigint;
+        BEGIN
+          INSERT INTO portal_workspaces (user_id, name, icon, is_home, sort_order)
+          VALUES (NEW.id, 'Home', 'home', true, 0)
+          ON CONFLICT DO NOTHING;
+          SELECT id INTO home_id FROM portal_workspaces WHERE user_id = NEW.id AND is_home;
+          INSERT INTO portal_workspace_preferences (user_id, selected_workspace_id)
+          VALUES (NEW.id, home_id)
+          ON CONFLICT (user_id) DO NOTHING;
+          RETURN NEW;
+        END;
+        $$`,
+    ],
+  },
 ];
 
 export async function connectPortalDatabase(options: DatabaseOptions): Promise<PortalDatabase> {

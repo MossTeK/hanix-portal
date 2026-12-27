@@ -61,6 +61,26 @@ describe("Portal HTTP boundary", () => {
     expect(callback.headers.getSetCookie()).toHaveLength(3);
     expect(callback.headers.get("cache-control")).toBe("no-store");
   });
+
+  test("fails closed and clears transaction cookies when OIDC rejects callback state", async () => {
+    const rejected = createPortalApp({ oidc: {
+      issuer: "https://auth.example.test/",
+      begin: async () => ({ state: "expected-state", nonce: "expected-nonce", codeVerifier: "expected-verifier", authorizationUrl: "https://auth.example.test/authorize" }),
+      finish: async (_url, transaction) => {
+        if (transaction.state !== "expected-state") throw new Error("state mismatch");
+        throw new Error("callback validation failed");
+      },
+      callbackUrl: (request: Request) => new URL(`https://hanix.mossmsp.com/api/oidc/callback${new URL(request.url).search}`),
+    } });
+    const response = await rejected.handle(new Request("https://hanix.mossmsp.com/api/oidc/callback?code=invalid&state=attacker-state", {
+      headers: { cookie: "hanix_portal_oidc_state=expected-state; hanix_portal_oidc_nonce=expected-nonce; hanix_portal_oidc_verifier=expected-verifier" },
+    }));
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("https://hanix.mossmsp.com/?auth=failed");
+    expect(response.headers.getSetCookie()).toHaveLength(3);
+    expect(response.headers.getSetCookie().every((cookie) => cookie.includes("Max-Age=0"))).toBe(true);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
 });
 
 test("rejects invalid listener ports at startup", () => {
@@ -98,6 +118,13 @@ test("rejects invalid listener ports at startup", () => {
     HANIX_PORTAL_OIDC_REDIRECT_URI: "https://hanix.mossmsp.com/api/oidc/callback",
     CREDENTIALS_DIRECTORY: "/run/credentials/hanix-portal.service",
   })).toThrow("clean HTTPS issuer URL");
+});
+
+test("requires the app directory to use the private HaNix controller endpoint", () => {
+  expect(readRuntimeConfig({ HANIX_PORTAL_APP_DIRECTORY_URL: "http://192.168.2.201:8787/v1/app-directory" }).appDirectoryUrl)
+    .toBe("http://192.168.2.201:8787/v1/app-directory");
+  expect(() => readRuntimeConfig({ HANIX_PORTAL_APP_DIRECTORY_URL: "https://public.example/v1/app-directory" }))
+    .toThrow("private HaNix controller directory URL");
 });
 
 test("keeps API error detail stable and avoids internal exception messages", () => {

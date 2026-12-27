@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   Bell,
   ChevronDown,
@@ -23,6 +23,7 @@ import { AdminUsersPanel } from "./admin-users";
 import { AdminGovernancePanel } from "./admin-governance";
 import { canSeeAdministration } from "./permissions";
 import { StatePanel, type StateKind } from "./state-panel";
+import { WorkspaceDirectory } from "./workspace-directory";
 import type { PortalApplication, PortalSession, PortalWorkspace } from "./types";
 
 type Destination =
@@ -47,7 +48,11 @@ const adminPages = [
 export interface PortalShellProps {
   session: PortalSession;
   applications: readonly PortalApplication[];
+  applicationsAvailable: boolean;
   workspaces: readonly PortalWorkspace[];
+  selectedWorkspaceId: string;
+  onWorkspaceAction: (path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => Promise<void>;
+  onSelectWorkspace: (id: string) => Promise<void>;
   apiState: { kind: StateKind; detail: string };
   onRetry: () => void;
   onSignOut: () => void;
@@ -94,13 +99,16 @@ function trapDialogKeys(event: ReactKeyboardEvent<HTMLElement>, close: () => voi
 export function PortalShell({
   session,
   applications,
+  applicationsAvailable,
   workspaces,
+  selectedWorkspaceId,
+  onWorkspaceAction,
+  onSelectWorkspace,
   apiState,
   onRetry,
   onSignOut,
 }: PortalShellProps) {
   const [destination, setDestination] = useState<Destination>({ kind: "home" });
-  const [activeWorkspace, setActiveWorkspace] = useState("Home");
   const [homeExpanded, setHomeExpanded] = useState(false);
   const [workspacesExpanded, setWorkspacesExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -112,16 +120,35 @@ export function PortalShell({
   const [theme, setTheme] = useState(readTheme);
   const hasAdmin = canSeeAdministration(session);
   const isAuthenticated = session.username.length > 0;
+  const selectedWorkspace = workspaces.find((workspace) => workspace.id === selectedWorkspaceId) ?? workspaces.find((workspace) => workspace.isHome);
+  const activeWorkspace = selectedWorkspace?.name ?? "Home";
   const title = destinationTitle(destination, activeWorkspace);
+
+  useEffect(() => {
+    if (!isAuthenticated || !selectedWorkspace) return;
+    setDestination(selectedWorkspace.isHome
+      ? { kind: "home" }
+      : { kind: "workspace", id: selectedWorkspace.id, name: selectedWorkspace.name });
+  }, [isAuthenticated, selectedWorkspaceId]);
+
+  function openWorkspace(workspace: PortalWorkspace) {
+    setDestination(workspace.isHome ? { kind: "home" } : { kind: "workspace", id: workspace.id, name: workspace.name });
+    setMobileOpen(false);
+    return onSelectWorkspace(workspace.id);
+  }
+
+  function openHome() {
+    const home = workspaces.find((workspace) => workspace.isHome);
+    setDestination({ kind: "home" });
+    setMobileOpen(false);
+    return home ? onSelectWorkspace(home.id) : Promise.resolve();
+  }
 
   const searchItems = useMemo(() => [
     { label: "Home", onSelect: () => setDestination({ kind: "home" }) },
     ...workspaces.map((workspace) => ({
       label: workspace.name,
-      onSelect: () => {
-        setActiveWorkspace(workspace.name);
-        setDestination({ kind: "workspace", id: workspace.id, name: workspace.name });
-      },
+      onSelect: () => { void openWorkspace(workspace); },
     })),
     ...applications.map((application) => ({
       label: application.name,
@@ -131,7 +158,7 @@ export function PortalShell({
       label: `Administration · ${page}`,
       onSelect: () => setDestination({ kind: "admin", page }),
     })) : []),
-  ], [applications, hasAdmin, workspaces]);
+  ], [applications, hasAdmin, workspaces, onSelectWorkspace]);
   const visibleSearchItems = searchItems.filter((item) => item.label.toLocaleLowerCase().includes(searchQuery.toLocaleLowerCase()));
 
   function toggleTheme() {
@@ -139,12 +166,6 @@ export function PortalShell({
     setTheme(next);
     document.documentElement.dataset.theme = next;
     window.localStorage.setItem("hanix-portal-theme", next);
-  }
-
-  function openWorkspace(workspace: PortalWorkspace) {
-    setActiveWorkspace(workspace.name);
-    setDestination({ kind: "workspace", id: workspace.id, name: workspace.name });
-    setMobileOpen(false);
   }
 
   function openApplication(application: PortalApplication) {
@@ -188,7 +209,7 @@ export function PortalShell({
               className="nav-main"
               intent="nav"
               aria-current={destination.kind === "home" ? "page" : undefined}
-              onClick={() => { setDestination({ kind: "home" }); setActiveWorkspace("Home"); setMobileOpen(false); }}
+              onClick={() => { void openHome(); }}
               title="Home"
             >
               <Home size={18} aria-hidden="true" />
@@ -209,7 +230,7 @@ export function PortalShell({
           {homeExpanded && !collapsed && (
             <div className="subnav" aria-label="Authorized applications">
               {applications.length === 0 ? (
-                <p className="subnav-empty">No authorized applications</p>
+                <p className="subnav-empty">{applicationsAvailable ? "No authorized applications" : "Application directory unavailable"}</p>
               ) : applications.map((application) => (
                 <Button
                   key={application.id}
@@ -260,7 +281,7 @@ export function PortalShell({
                   intent="nav"
                   aria-current={destination.kind === "workspace" && destination.id === workspace.id ? "page" : undefined}
                   title={workspace.name}
-                  onClick={() => openWorkspace(workspace)}
+                  onClick={() => { void openWorkspace(workspace); }}
                 >
                   <span className="workspace-dot" aria-hidden="true" />
                   <span>{workspace.name}</span>
@@ -345,7 +366,7 @@ export function PortalShell({
               <Bell size={19} />
             </Button>}
             {isAuthenticated && destination.kind !== "admin" && (
-              <Button className="edit-workspace-button" intent="primary" onClick={() => setDestination({ kind: "workspace", id: "home", name: activeWorkspace })}>
+              <Button className="edit-workspace-button" intent="primary" onClick={() => setDestination({ kind: "workspace", id: selectedWorkspace?.id ?? "home", name: activeWorkspace })}>
                 Edit workspace
               </Button>
             )}
@@ -396,20 +417,15 @@ export function PortalShell({
                 <div>
                   <p className="eyebrow">PERSONAL WORKSPACE DIRECTORY</p>
                   <h2>Workspaces</h2>
-                  <p className="muted-copy">Switch to a saved workspace or create one when workspace editing is available.</p>
+                  <p className="muted-copy">Create, arrange and open your saved workspaces. Your changes are private to your account.</p>
                 </div>
                 {workspaces.length === 0 ? (
                   <StatePanel kind="empty" title="No workspaces yet" detail="Your Home remains available while you create your first workspace." />
                 ) : (
-                  <div className="workspace-cards">
-                    {workspaces.map((workspace) => (
-                      <button className="workspace-card" key={workspace.id} onClick={() => openWorkspace(workspace)}>
-                        <Layers3 aria-hidden="true" size={18} />
-                        <span>{workspace.name}</span>
-                        <ChevronRight aria-hidden="true" size={17} />
-                      </button>
-                    ))}
-                  </div>
+                  <WorkspaceDirectory workspaces={workspaces} selectedWorkspaceId={selectedWorkspaceId} onSelect={(id) => {
+                    const workspace = workspaces.find((item) => item.id === id);
+                    return workspace ? openWorkspace(workspace) : Promise.resolve();
+                  }} onAction={onWorkspaceAction} />
                 )}
               </section>
             ) : destination.kind === "application" ? (
@@ -441,7 +457,7 @@ export function PortalShell({
       </div>
 
       {isAuthenticated && <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
-        <Button intent="nav" aria-current={destination.kind === "home" ? "page" : undefined} onClick={() => { setDestination({ kind: "home" }); setActiveWorkspace("Home"); }}>
+        <Button intent="nav" aria-current={destination.kind === "home" ? "page" : undefined} onClick={() => { void openHome(); }}>
           <Home size={18} aria-hidden="true" /><span>Home</span>
         </Button>
         <Button intent="nav" aria-current={destination.kind === "workspaces" || destination.kind === "workspace" ? "page" : undefined} onClick={() => setDestination({ kind: "workspaces" })}>

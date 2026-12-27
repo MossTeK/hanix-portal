@@ -3,6 +3,7 @@ import { readRuntimeConfig } from "./config";
 import { connectPortalDatabase, type PortalDatabase } from "./db/database";
 import { bootstrapAdministrator } from "./auth";
 import { PortalOidcClient } from "./oidc";
+import { ControllerApplicationDirectory } from "./application-directory";
 
 const config = readRuntimeConfig(process.env);
 let oidc: PortalOidcClient | undefined;
@@ -40,6 +41,7 @@ const app = createPortalApp({
   webRoot: config.webRoot,
   database,
   oidc,
+  appDirectory: config.appDirectoryUrl ? new ControllerApplicationDirectory(config.appDirectoryUrl) : undefined,
 });
 
 if (database) app.onStop(() => database?.close());

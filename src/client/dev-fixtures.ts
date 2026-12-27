@@ -7,8 +7,8 @@ export const previewSession: PortalSession = {
 };
 
 export const previewApplications: PortalApplication[] = [
-  { id: "example-docs", name: "Documentation", description: "Example registered application" },
-  { id: "example-operations", name: "Operations", description: "Example registered application" },
+  { id: "example-docs", name: "Documentation", description: "Example registered application", url: "https://docs.example.invalid", version: "preview", state: "healthy" },
+  { id: "example-operations", name: "Operations", description: "Example registered application", url: "https://ops.example.invalid", version: "preview", state: "healthy" },
 ];
 
 export const previewWorkspaces: PortalWorkspace[] = [

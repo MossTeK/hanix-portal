@@ -20,6 +20,7 @@ in {
     oidcRedirectUri = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     oidcSecretFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; };
     publicOrigin = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    appDirectoryUrl = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "Private read-only HaNix controller app-directory endpoint."; };
     bootstrap = lib.mkOption { type = lib.types.bool; default = false; };
     bootstrapPasswordFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; };
   };
@@ -44,6 +45,7 @@ in {
           "HANIX_PORTAL_GRAFANA_ORIGINS=${lib.concatStringsSep "," settings.grafanaOrigins}"
           "HANIX_PORTAL_BOOTSTRAP=${if settings.bootstrap then "true" else "false"}"
         ] ++ lib.optional (settings.publicOrigin != null) "HANIX_PORTAL_PUBLIC_ORIGIN=${settings.publicOrigin}"
+          ++ lib.optional (settings.appDirectoryUrl != null) "HANIX_PORTAL_APP_DIRECTORY_URL=${settings.appDirectoryUrl}"
           ++ lib.optional (settings.oidcIssuer != null) "HANIX_PORTAL_OIDC_ISSUER=${settings.oidcIssuer}"
           ++ lib.optional (settings.oidcClientId != null) "HANIX_PORTAL_OIDC_CLIENT_ID=${settings.oidcClientId}"
           ++ lib.optional (settings.oidcRedirectUri != null) "HANIX_PORTAL_OIDC_REDIRECT_URI=${settings.oidcRedirectUri}";
