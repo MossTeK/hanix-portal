@@ -1,6 +1,7 @@
 import { createPortalApp } from "./app";
 import { readRuntimeConfig } from "./config";
 import { connectPortalDatabase, type PortalDatabase } from "./db/database";
+import { bootstrapAdministrator } from "./auth";
 
 const config = readRuntimeConfig(process.env);
 let database: PortalDatabase | undefined;
@@ -14,6 +15,14 @@ if (config.mode === "production") {
     user: config.database.user,
     password,
   });
+  if (process.env.HANIX_PORTAL_BOOTSTRAP === "true") {
+    if (!config.database.passwordFile) throw new Error("Portal bootstrap credentials are unavailable.");
+    const bootstrapFile = `${process.env.CREDENTIALS_DIRECTORY}/hanix-bootstrap-password`;
+    const bootstrapPassword = (await Bun.file(bootstrapFile).text()).trim();
+    if (bootstrapPassword.length < 12) throw new Error("Portal bootstrap password does not meet the minimum length.");
+    const created = await bootstrapAdministrator(database, bootstrapPassword);
+    if (created) console.info("Created the initial HaNix Portal administrator; change its password at first login.");
+  }
 }
 const app = createPortalApp({
   serveClient: config.mode === "production",

@@ -48,6 +48,7 @@ export interface PortalShellProps {
   workspaces: readonly PortalWorkspace[];
   apiState: { kind: StateKind; detail: string };
   onRetry: () => void;
+  onSignOut: () => void;
 }
 
 function destinationTitle(destination: Destination, activeWorkspace: string) {
@@ -94,6 +95,7 @@ export function PortalShell({
   workspaces,
   apiState,
   onRetry,
+  onSignOut,
 }: PortalShellProps) {
   const [destination, setDestination] = useState<Destination>({ kind: "home" });
   const [activeWorkspace, setActiveWorkspace] = useState("Home");
@@ -484,6 +486,7 @@ export function PortalShell({
         <div className="account-menu" role="menu" aria-label="Account menu">
           <p>{session.username}</p>
           <Button intent="quiet" onClick={toggleTheme}>{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}Switch theme</Button>
+          <Button intent="quiet" onClick={onSignOut}>Sign out</Button>
           <Button intent="quiet" onClick={() => setAccountOpen(false)}>Close menu</Button>
         </div>
       )}

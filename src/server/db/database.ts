@@ -16,11 +16,62 @@ export interface PortalDatabase {
   close: () => Promise<void>;
 }
 
-const migrations = [
+const migrations: { version: string; name: string; statements: string[] }[] = [
   {
     version: "0001",
     name: "portal system settings",
-    sql: "CREATE TABLE IF NOT EXISTS portal_system_settings (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())",
+    statements: ["CREATE TABLE IF NOT EXISTS portal_system_settings (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())"],
+  },
+  {
+    version: "0002",
+    name: "local authentication and sessions",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS users (
+        id bigserial PRIMARY KEY,
+        username text UNIQUE NOT NULL,
+        password_hash text NOT NULL,
+        role text NOT NULL DEFAULT 'viewer' CHECK (role IN ('administrator','operator','viewer')),
+        enabled boolean NOT NULL DEFAULT true,
+        must_change boolean NOT NULL DEFAULT true,
+        is_global_admin boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        last_login_at timestamptz
+      )`,
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_global_admin boolean NOT NULL DEFAULT false",
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()",
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at timestamptz",
+      "UPDATE users SET is_global_admin = true WHERE role = 'administrator' AND is_global_admin = false",
+      `CREATE TABLE IF NOT EXISTS portal_auth_sessions (
+        token_hash text PRIMARY KEY,
+        user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        expires_at timestamptz NOT NULL,
+        revoked_at timestamptz
+      )`,
+      "CREATE INDEX IF NOT EXISTS portal_auth_sessions_user_idx ON portal_auth_sessions (user_id)",
+      `CREATE TABLE IF NOT EXISTS portal_login_limits (
+        username_hash text PRIMARY KEY,
+        failed_count integer NOT NULL DEFAULT 0,
+        window_started_at timestamptz NOT NULL DEFAULT now(),
+        locked_until timestamptz
+      )`,
+    ],
+  },
+  {
+    version: "0003",
+    name: "single-use password reset tokens",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS portal_password_reset_tokens (
+        token_hash text PRIMARY KEY,
+        user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        issued_by bigint REFERENCES users(id) ON DELETE SET NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        expires_at timestamptz NOT NULL,
+        consumed_at timestamptz
+      )`,
+      "CREATE INDEX IF NOT EXISTS portal_password_reset_user_idx ON portal_password_reset_tokens (user_id)",
+    ],
   },
 ];
 
@@ -53,7 +104,7 @@ export async function connectPortalDatabase(options: DatabaseOptions): Promise<P
       for (const migration of migrations) {
         const [applied] = await transaction`SELECT version FROM portal_schema_journal WHERE version = ${migration.version}`;
         if (applied) continue;
-        await transaction.unsafe(migration.sql);
+        for (const statement of migration.statements) await transaction.unsafe(statement);
         await transaction`INSERT INTO portal_schema_journal (version) VALUES (${migration.version})`;
       }
     });

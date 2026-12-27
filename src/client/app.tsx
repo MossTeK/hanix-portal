@@ -10,6 +10,8 @@ interface PortalBootstrap {
   workspaces: PortalWorkspace[];
 }
 
+interface SessionResponse { username: string; displayName: string; permissions: string[]; mustChange?: boolean }
+
 const empty: PortalBootstrap = {
   session: { username: "", displayName: "", permissions: [] },
   applications: [],
@@ -22,6 +24,9 @@ export function App() {
     : empty);
   const [state, setState] = useState<StateKind>(import.meta.env.DEV ? "ready" : "loading");
   const [detail, setDetail] = useState("Sign in to load your Portal session.");
+  const [mustChange, setMustChange] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
 
   async function load() {
     setState("loading");
@@ -36,6 +41,7 @@ export function App() {
       if (!response.ok) throw new Error(`Portal returned HTTP ${response.status}.`);
       const result = await response.json() as PortalBootstrap;
       setData(result);
+      setMustChange(Boolean((result.session as PortalBootstrap["session"] & { mustChange?: boolean }).mustChange));
       setState("ready");
     } catch (error) {
       setState("offline");
@@ -43,10 +49,73 @@ export function App() {
     }
   }
 
+  async function submitAuth(event: React.FormEvent<HTMLFormElement>, action: "login" | "change-password") {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    const form = new FormData(event.currentTarget);
+    const payload = action === "login"
+      ? { username: String(form.get("username") ?? ""), password: String(form.get("password") ?? "") }
+      : { currentPassword: String(form.get("currentPassword") ?? ""), newPassword: String(form.get("newPassword") ?? ""), confirmPassword: String(form.get("confirmPassword") ?? "") };
+    try {
+      const response = await fetch(`/api/auth/${action}`, {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
+      });
+      const result = await response.json() as { detail?: string; user?: SessionResponse };
+      if (!response.ok) throw new Error(result.detail ?? "The request could not be completed.");
+      if (action === "login") {
+        const user = result.user!;
+        if (user.mustChange) {
+          setData({ ...empty, session: { username: user.username, displayName: user.displayName, permissions: user.permissions } });
+          setMustChange(true);
+          setState("ready");
+        } else {
+          await load();
+        }
+      } else {
+        setMustChange(false);
+        await load();
+      }
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "The request could not be completed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signOut() {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
+    setData(empty);
+    setMustChange(false);
+    setState("denied");
+  }
+
   useEffect(() => {
     document.documentElement.dataset.theme = localStorage.getItem("hanix-portal-theme") === "light" ? "light" : "dark";
     if (!import.meta.env.DEV) void load();
   }, []);
 
-  return <PortalShell session={data.session} applications={data.applications} workspaces={data.workspaces} apiState={{ kind: state, detail }} onRetry={() => void load()} />;
+  if (state === "denied" && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} mode="login" onSubmit={(event) => void submitAuth(event, "login")} />;
+  if (mustChange && !import.meta.env.DEV) return <AuthPage error={authError} busy={authBusy} mode="change-password" username={data.session.username} onSubmit={(event) => void submitAuth(event, "change-password")} />;
+  return <PortalShell session={data.session} applications={data.applications} workspaces={data.workspaces} apiState={{ kind: state, detail }} onRetry={() => void load()} onSignOut={() => void signOut()} />;
+}
+
+function AuthPage({ mode, username, error, busy, onSubmit }: { mode: "login" | "change-password"; username?: string; error: string; busy: boolean; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
+  const changing = mode === "change-password";
+  return <main className="auth-page"><form className="auth-card" onSubmit={onSubmit}>
+    <div className="auth-brand"><span className="brand-mark" aria-hidden="true">H</span><span>HaNix Portal</span></div>
+    <p className="eyebrow">{changing ? "ACCOUNT SECURITY" : "SECURE SIGN IN"}</p>
+    <h1>{changing ? "Choose a new password" : "Sign in"}</h1>
+    <p className="muted-copy">{changing ? `Welcome, ${username}. Change the temporary password to continue.` : "Use your Portal account to continue to your workspace."}</p>
+    {changing ? <>
+      <label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required /></label>
+      <label>New password<input name="newPassword" type="password" minLength={12} maxLength={256} autoComplete="new-password" required /></label>
+      <label>Confirm new password<input name="confirmPassword" type="password" minLength={12} maxLength={256} autoComplete="new-password" required /></label>
+    </> : <>
+      <label>Username<input name="username" autoComplete="username" autoFocus required /></label>
+      <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+    </>}
+    {error && <p className="auth-error" role="alert">{error}</p>}
+    <button className="auth-submit" type="submit" disabled={busy}>{busy ? "Please wait…" : changing ? "Update password" : "Sign in"}</button>
+  </form></main>;
 }

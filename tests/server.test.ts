@@ -15,12 +15,23 @@ describe("Portal HTTP boundary", () => {
   test("does not return a session or fixture data before authentication", async () => {
     const response = await app.handle(new Request("http://portal.test/api/bootstrap"));
     expect(response.status).toBe(401);
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toMatchObject({
       status: 401,
       code: "unauthorized",
       title: "Sign in required",
       retryable: false,
     });
+  });
+
+  test("rejects cross-origin credential actions", async () => {
+    const response = await app.handle(new Request("http://portal.test/api/auth/login", {
+      method: "POST", headers: { "content-type": "application/json", origin: "https://attacker.invalid" },
+      body: JSON.stringify({ username: "admin", password: "not-a-password" }),
+    }));
+    expect(response.status).toBe(403);
+    expect(response.headers.get("content-type")).toContain("application/problem+json");
+    expect((await response.json()).code).toBe("forbidden");
   });
 });
 

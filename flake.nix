@@ -11,7 +11,7 @@
       pkgs = import nixpkgs { inherit system; overlays = [ bun2nix.overlays.default ]; };
       package = pkgs.stdenvNoCC.mkDerivation {
         pname = "hanix-portal";
-        version = "1.0.0-alpha.1";
+        version = "1.0.0-alpha.2";
         src = ./.;
         nativeBuildInputs = [ pkgs.bun pkgs.bun2nix.hook ];
         bunDeps = pkgs.bun2nix.fetchBunDeps { bunNix = ./bun.nix; };
@@ -36,29 +36,56 @@
     in {
       packages.${system}.default = package;
       nixosModules.default = ./nix/module.nix;
-      hanixApps.hanix-portal = {
-        schemaVersion = 1;
-        appId = "hanix.portal";
-        instanceId = "hanix-portal";
-        title = "HaNix Portal";
-        description = "Secure workspace and administration portal for HaNix.";
-        icon = "/favicon.svg";
-        version = "1.0.0-alpha.1";
-        sourceRevision = if self ? rev then self.rev else if self ? dirtyRev then self.dirtyRev else "uncommitted";
-        systems = [ system ];
-        capabilities = { web = true; sso = false; storage = true; vip = true; };
-        module = self.nixosModules.default;
-        inherit package;
-        units = [ "hanix-portal.service" ];
-        mainUnit = "hanix-portal.service";
-        port = 8080;
-        readiness = "http";
-        readinessPath = "/health";
-        startupTimeout = 30;
-        shutdownTimeout = 30;
-        resources = { cpuShares = 100; memoryBytes = 268435456; };
-        dependencies = [ "postgresql" ];
-        storage = [ "/srv/hanix/apps/hanix-portal" ];
+      nixosModules.portalStage = ./nix/stage-module.nix;
+      hanixApps = {
+        hanix-portal = {
+          schemaVersion = 1;
+          appId = "hanix.portal";
+          instanceId = "hanix-portal";
+          title = "HaNix Portal";
+          description = "Secure workspace and administration portal for HaNix.";
+          icon = "/favicon.svg";
+          version = "1.0.0-alpha.2";
+          sourceRevision = if self ? rev then self.rev else if self ? dirtyRev then self.dirtyRev else "uncommitted";
+          systems = [ system ];
+          capabilities = { web = true; sso = false; storage = true; vip = true; };
+          module = self.nixosModules.default;
+          inherit package;
+          units = [ "hanix-portal.service" ];
+          mainUnit = "hanix-portal.service";
+          port = 8080;
+          readiness = "http";
+          readinessPath = "/health";
+          startupTimeout = 30;
+          shutdownTimeout = 30;
+          resources = { cpuShares = 100; memoryBytes = 268435456; };
+          dependencies = [ "postgresql" ];
+          storage = [ "/srv/hanix/apps/hanix-portal" ];
+        };
+        hanix-portal-stage = {
+          schemaVersion = 1;
+          appId = "hanix.portal.stage";
+          instanceId = "hanix-portal-stage";
+          title = "HaNix Portal Staging";
+          description = "Isolated protected staging instance for HaNix Portal releases.";
+          icon = "/favicon.svg";
+          version = "1.0.0-alpha.2";
+          sourceRevision = if self ? rev then self.rev else if self ? dirtyRev then self.dirtyRev else "uncommitted";
+          systems = [ system ];
+          capabilities = { web = true; sso = false; storage = false; vip = true; };
+          module = self.nixosModules.portalStage;
+          inherit package;
+          units = [ "hanix-portal-stage.service" ];
+          mainUnit = "hanix-portal-stage.service";
+          port = 8090;
+          readiness = "http";
+          readinessPath = "/health";
+          startupTimeout = 30;
+          shutdownTimeout = 30;
+          resources = { cpuShares = 100; memoryBytes = 268435456; };
+          dependencies = [ "postgresql" ];
+          storage = [ ];
+        };
       };
       checks.${system}.package = pkgs.runCommand "hanix-portal-package" { } ''
         test -x ${package}/bin/hanix-portal
