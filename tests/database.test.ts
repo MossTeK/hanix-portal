@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { expect, test } from "bun:test";
 import { connectPortalDatabase } from "../src/server/db/database";
-import { assignPortalGroupRoles, assignPortalUserRoles, bootstrapAdministrator, canUserAccessApplication, createPortalGroup, createPortalRole, currentUser, deleteLocalUser, effectivePermissionSources, hashPassword, setPortalGroupMembership, setPortalRolePermissions, updateLocalUserAccess } from "../src/server/auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, bootstrapAdministrator, canUserAccessApplication, createPortalGroup, createPortalRole, currentUser, deleteLocalUser, effectivePermissionSources, hashPassword, hasPermission, setPortalGroupMembership, setPortalRolePermissions, updateLocalUserAccess } from "../src/server/auth";
 import { createPortalApp } from "../src/server/app";
 
 const adminUrl = process.env.HANIX_PORTAL_TEST_ADMIN_URL;
@@ -322,6 +322,8 @@ if (adminUrl) {
       const loginResponse = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "admin", password: "a-group-admin-bootstrap-password" }) }));
       const cookie = loginResponse.headers.get("set-cookie")!.split(";")[0]!;
       const adminUser = (await currentUser(database, new Request("http://portal.test", { headers: { cookie } })))!;
+      await database.sql`INSERT INTO portal_permissions (permission_key, resource_type, action, description) VALUES ('identity.future.audit-export', 'identity', 'future.audit-export', 'Fixture permission added after role bootstrap') ON CONFLICT DO NOTHING`;
+      expect(hasPermission(adminUser, "identity.future.audit-export")).toBe(true);
       const memberResponse = await app.handle(new Request("http://portal.test/api/admin/users", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password", role: "viewer" }) }));
       const member = (await memberResponse.json()).user as { id: string };
       const groupA = await createPortalGroup(database, "Engineering Team", "Operators");
