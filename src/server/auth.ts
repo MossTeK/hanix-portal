@@ -432,6 +432,54 @@ export async function effectivePermissionSources(database: PortalDatabase, userI
   return rows.map((row) => ({ permission: String(row.permission_key), resourceId: row.resource_id ? String(row.resource_id) : null, role: { key: String(row.role_key), name: String(row.role_name) }, source: row.assignment_type === "user" ? { type: "user" as const } : { type: "group" as const, slug: String(row.group_slug), name: String(row.group_name) } }));
 }
 
+export type ApplicationCapability = "access" | "lifecycle";
+
+export async function canUserAccessApplication(database: PortalDatabase, user: Pick<AuthUser, "id" | "isGlobalAdmin">, applicationId: string, capability: ApplicationCapability = "access") {
+  if (user.isGlobalAdmin) return true;
+  if (!/^[a-z][a-z0-9-]{1,62}$/.test(applicationId)) return false;
+  const rows = await database.sql`SELECT EXISTS (
+    SELECT 1 FROM portal_application_grants g
+    WHERE g.application_id = ${applicationId} AND g.capability = ${capability}
+      AND (g.user_id = ${user.id}
+        OR g.group_id IN (SELECT group_id FROM portal_group_memberships WHERE user_id = ${user.id})
+        OR g.role_id IN (SELECT role_id FROM portal_user_roles WHERE user_id = ${user.id}
+          UNION SELECT gr.role_id FROM portal_group_memberships gm JOIN portal_group_roles gr ON gr.group_id = gm.group_id WHERE gm.user_id = ${user.id}))
+  ) AS allowed`;
+  return Boolean(rows[0]?.allowed);
+}
+
+export interface ApplicationGrantInput { type: "user" | "group" | "role"; id: string; capability: ApplicationCapability }
+
+export async function listApplicationGrants(database: PortalDatabase, applicationId: string) {
+  const rows = await database.sql`SELECT application_id, capability,
+    CASE WHEN user_id IS NOT NULL THEN 'user' WHEN group_id IS NOT NULL THEN 'group' ELSE 'role' END AS principal_type,
+    COALESCE(user_id, group_id, role_id)::text AS principal_id,
+    COALESCE(u.username, g.name, r.display_name) AS principal_name
+    FROM portal_application_grants ag
+    LEFT JOIN users u ON u.id = ag.user_id LEFT JOIN portal_groups g ON g.id = ag.group_id LEFT JOIN portal_roles r ON r.id = ag.role_id
+    WHERE application_id = ${applicationId} ORDER BY capability, principal_type, principal_name`;
+  return rows.map((row) => ({ applicationId: String(row.application_id), capability: String(row.capability) as ApplicationCapability, principal: { type: String(row.principal_type) as ApplicationGrantInput["type"], id: String(row.principal_id), name: String(row.principal_name) } }));
+}
+
+export async function replaceApplicationGrants(database: PortalDatabase, applicationId: string, grants: ApplicationGrantInput[], grantedBy: string) {
+  if (!/^[a-z][a-z0-9-]{1,62}$/.test(applicationId) || grants.length > 500 || grants.some((grant) => !["user", "group", "role"].includes(grant.type) || !/^[1-9][0-9]{0,17}$/.test(grant.id) || !["access", "lifecycle"].includes(grant.capability))) return { ok: false as const, reason: "invalid_grants" as const };
+  const unique = [...new Map(grants.map((grant) => [`${grant.type}:${grant.id}:${grant.capability}`, grant])).values()];
+  return database.sql.begin(async (transaction) => {
+    for (const grant of unique) {
+      const table = grant.type === "user" ? "users" : grant.type === "group" ? "portal_groups" : "portal_roles";
+      const rows = await transaction.unsafe(`SELECT id FROM ${table} WHERE id = $1`, [grant.id]);
+      if (rows.length !== 1) return { ok: false as const, reason: "principal_not_found" as const };
+    }
+    await transaction`DELETE FROM portal_application_grants WHERE application_id = ${applicationId}`;
+    for (const grant of unique) {
+      if (grant.type === "user") await transaction`INSERT INTO portal_application_grants (application_id, user_id, capability, granted_by) VALUES (${applicationId}, ${grant.id}, ${grant.capability}, ${grantedBy})`;
+      else if (grant.type === "group") await transaction`INSERT INTO portal_application_grants (application_id, group_id, capability, granted_by) VALUES (${applicationId}, ${grant.id}, ${grant.capability}, ${grantedBy})`;
+      else await transaction`INSERT INTO portal_application_grants (application_id, role_id, capability, granted_by) VALUES (${applicationId}, ${grant.id}, ${grant.capability}, ${grantedBy})`;
+    }
+    return { ok: true as const };
+  });
+}
+
 export async function listPortalGroups(database: PortalDatabase) {
   const rows = await database.sql`
     SELECT g.id, g.slug, g.name, g.description,

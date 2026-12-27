@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { expect, test } from "bun:test";
 import { connectPortalDatabase } from "../src/server/db/database";
-import { assignPortalGroupRoles, assignPortalUserRoles, bootstrapAdministrator, createPortalGroup, createPortalRole, deleteLocalUser, effectivePermissionSources, hashPassword, setPortalGroupMembership, setPortalRolePermissions, updateLocalUserAccess } from "../src/server/auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, bootstrapAdministrator, canUserAccessApplication, createPortalGroup, createPortalRole, currentUser, deleteLocalUser, effectivePermissionSources, hashPassword, setPortalGroupMembership, setPortalRolePermissions, updateLocalUserAccess } from "../src/server/auth";
 import { createPortalApp } from "../src/server/app";
 
 const adminUrl = process.env.HANIX_PORTAL_TEST_ADMIN_URL;
@@ -40,7 +40,7 @@ if (adminUrl) {
 
       const first = await connectPortalDatabase(options);
       const firstRows = await first.sql`SELECT version FROM portal_schema_journal`;
-      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006"]);
+      expect(firstRows.map((row) => row.version)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007"]);
       const existingUsers = await first.sql`SELECT username FROM users`;
       expect(existingUsers.map((row) => row.username)).toEqual(["existing-admin"]);
       const promoted = await first.sql`SELECT is_global_admin, must_change FROM users WHERE username = 'existing-admin'`;
@@ -112,7 +112,7 @@ if (adminUrl) {
       expect((await readyApp.handle(new Request("http://portal.test/health"))).status).toBe(503);
       const restarted = await connectPortalDatabase(options);
       const restartedRows = await restarted.sql`SELECT count(*)::int AS count FROM portal_schema_journal`;
-      expect(restartedRows[0]?.count).toBe(6);
+      expect(restartedRows[0]?.count).toBe(7);
       await restarted.close();
     } finally {
       const cleanup = postgres(adminUrl);
@@ -321,6 +321,7 @@ if (adminUrl) {
       const app = createPortalApp({ database });
       const loginResponse = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "admin", password: "a-group-admin-bootstrap-password" }) }));
       const cookie = loginResponse.headers.get("set-cookie")!.split(";")[0]!;
+      const adminUser = (await currentUser(database, new Request("http://portal.test", { headers: { cookie } })))!;
       const memberResponse = await app.handle(new Request("http://portal.test/api/admin/users", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password", role: "viewer" }) }));
       const member = (await memberResponse.json()).user as { id: string };
       const groupA = await createPortalGroup(database, "Engineering Team", "Operators");
@@ -343,6 +344,36 @@ if (adminUrl) {
       expect((await assignPortalGroupRoles(database, groupA.group.id, ["operator", "notes-reader"])).ok).toBe(true);
       expect((await app.handle(new Request("http://portal.test/api/bootstrap", { headers: { cookie: memberCookie } }))).status).toBe(401);
       expect((await assignPortalGroupRoles(database, groupB.group.id, ["missing-role"])).reason).toBe("unknown_role");
+      const memberAfterRoleChange = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "group-member", password: "a-group-member-password" }) }));
+      const memberCurrentCookie = memberAfterRoleChange.headers.get("set-cookie")!.split(";")[0]!;
+      const accessOnlyResponse = await app.handle(new Request("http://portal.test/api/admin/users", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ username: "app-access-only", password: "a-second-member-password", role: "viewer" }) }));
+      const accessOnly = (await accessOnlyResponse.json()).user as { id: string };
+      const appGrants = await app.handle(new Request("http://portal.test/api/admin/applications/notes/grants", { method: "PUT", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ grants: [
+        { type: "user", id: member.id, capability: "access" },
+        { type: "user", id: accessOnly.id, capability: "access" },
+        { type: "role", id: customRole.id, capability: "lifecycle" },
+        { type: "group", id: groupB.group.id, capability: "access" },
+      ] }) }));
+      expect(appGrants.status).toBe(200);
+      const memberPermissionUser = (await currentUser(database, new Request("http://portal.test", { headers: { cookie: memberCurrentCookie } })))!;
+      expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "access")).toBe(true);
+      expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "lifecycle")).toBe(true);
+      const accessOnlyLogin = await app.handle(new Request("http://portal.test/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" }, body: JSON.stringify({ username: "app-access-only", password: "a-second-member-password" }) }));
+      const accessOnlyUser = (await currentUser(database, new Request("http://portal.test", { headers: { cookie: accessOnlyLogin.headers.get("set-cookie")!.split(";")[0]! } })))!;
+      expect(await canUserAccessApplication(database, accessOnlyUser, "notes", "access")).toBe(true);
+      expect(await canUserAccessApplication(database, accessOnlyUser, "notes", "lifecycle")).toBe(false);
+      expect(await canUserAccessApplication(database, adminUser, "notes", "access")).toBe(true);
+      expect(await canUserAccessApplication(database, accessOnlyUser, "forgejo", "access")).toBe(false);
+      const grantList = await app.handle(new Request("http://portal.test/api/admin/applications/notes/grants", { headers: { cookie } }));
+      expect((await grantList.json()).grants).toHaveLength(4);
+      const badAppGrant = await app.handle(new Request("http://portal.test/api/admin/applications/notes/grants", { method: "PUT", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ grants: [{ type: "user", id: "999999", capability: "access" }] }) }));
+      expect(badAppGrant.status).toBe(404);
+      const memberGrantList = await app.handle(new Request("http://portal.test/api/admin/applications/notes/grants", { headers: { cookie: memberCurrentCookie } }));
+      expect(memberGrantList.status).toBe(403);
+      const revokeGrant = await app.handle(new Request("http://portal.test/api/admin/applications/notes/grants", { method: "PUT", headers: { "content-type": "application/json", origin: "http://portal.test", cookie }, body: JSON.stringify({ grants: [] }) }));
+      expect(revokeGrant.status).toBe(200);
+      expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "access")).toBe(false);
+      expect(await canUserAccessApplication(database, memberPermissionUser, "notes", "lifecycle")).toBe(false);
       const userList = await app.handle(new Request("http://portal.test/api/admin/users", { headers: { cookie } }));
       const users = (await userList.json()).users as { id: string; roles: string[] }[];
       expect(users.find((user) => user.id === member.id)?.roles).toEqual(["notes-reader", "operator", "viewer"]);

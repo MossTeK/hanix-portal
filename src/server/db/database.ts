@@ -163,6 +163,25 @@ const migrations: { version: string; name: string; statements: string[] }[] = [
         ON CONFLICT DO NOTHING`,
     ],
   },
+  {
+    version: "0007",
+    name: "per-application principal grants",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS portal_application_grants (
+        application_id text NOT NULL CHECK (application_id ~ '^[a-z][a-z0-9-]{1,62}$'),
+        user_id bigint REFERENCES users(id) ON DELETE CASCADE,
+        group_id bigint REFERENCES portal_groups(id) ON DELETE CASCADE,
+        role_id bigint REFERENCES portal_roles(id) ON DELETE CASCADE,
+        capability text NOT NULL CHECK (capability IN ('access', 'lifecycle')),
+        granted_by bigint REFERENCES users(id) ON DELETE SET NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        CHECK ((user_id IS NOT NULL)::int + (group_id IS NOT NULL)::int + (role_id IS NOT NULL)::int = 1)
+      )`,
+      "CREATE UNIQUE INDEX IF NOT EXISTS portal_application_grants_user_idx ON portal_application_grants (application_id, user_id, capability) WHERE user_id IS NOT NULL",
+      "CREATE UNIQUE INDEX IF NOT EXISTS portal_application_grants_group_idx ON portal_application_grants (application_id, group_id, capability) WHERE group_id IS NOT NULL",
+      "CREATE UNIQUE INDEX IF NOT EXISTS portal_application_grants_role_idx ON portal_application_grants (application_id, role_id, capability) WHERE role_id IS NOT NULL",
+    ],
+  },
 ];
 
 export async function connectPortalDatabase(options: DatabaseOptions): Promise<PortalDatabase> {

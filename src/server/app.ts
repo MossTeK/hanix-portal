@@ -3,7 +3,7 @@ import { resolve, sep } from "node:path";
 import { healthModule } from "./modules/health";
 import { PortalError, toApiProblem } from "./errors";
 import type { PortalDatabase } from "./db/database";
-import { assignPortalGroupRoles, assignPortalUserRoles, changePassword, clearSessionCookie, createLocalUser, createPortalGroup, createPortalRole, currentUser, effectivePermissionSources, hasPermission, issuePasswordReset, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
+import { assignPortalGroupRoles, assignPortalUserRoles, changePassword, clearSessionCookie, createLocalUser, createPortalGroup, createPortalRole, currentUser, effectivePermissionSources, hasPermission, issuePasswordReset, listApplicationGrants, listLocalUsers, listLocalUserSessions, listPortalGroups, listPortalPermissions, listPortalRoles, login, logout, replaceApplicationGrants, requestHasSameOrigin, requestIsSecure, resetPasswordWithToken, revokeLocalUserSession, rotateSession, setPortalGroupMembership, setPortalRolePermissions, updateLocalUser, updatePortalGroup, updatePortalRole } from "./auth";
 
 export interface CreatePortalAppOptions {
   serveClient?: boolean;
@@ -145,6 +145,23 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
       if (!options.database) throw new PortalError(503, "unavailable", "Portal role storage is unavailable.");
       await requireUserAdministrator(options.database, request);
       set.headers["cache-control"] = "no-store"; return { roles: await listPortalRoles(options.database), permissions: await listPortalPermissions(options.database) };
+    })
+    .get("/api/admin/applications/:applicationId/grants", async ({ request, params, set }) => {
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal application policy storage is unavailable.");
+      await requireUserAdministrator(options.database, request);
+      if (!/^[a-z][a-z0-9-]{1,62}$/.test(params.applicationId)) throw new PortalError(400, "bad_request", "The application identifier is invalid.");
+      set.headers["cache-control"] = "no-store"; return { grants: await listApplicationGrants(options.database, params.applicationId) };
+    })
+    .put("/api/admin/applications/:applicationId/grants", async ({ request, params, set, body }) => {
+      if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This application policy request did not come from the Portal.");
+      if (!options.database) throw new PortalError(503, "unavailable", "Portal application policy storage is unavailable.");
+      const administrator = await requireUserAdministrator(options.database, request);
+      if (!/^[a-z][a-z0-9-]{1,62}$/.test(params.applicationId)) throw new PortalError(400, "bad_request", "The application identifier is invalid.");
+      const input = body as { grants?: unknown };
+      if (!Array.isArray(input?.grants) || input.grants.some((grant) => !grant || typeof grant !== "object" || !["user", "group", "role"].includes(grant.type) || typeof grant.id !== "string" || !["access", "lifecycle"].includes(grant.capability))) throw new PortalError(400, "bad_request", "Select valid users, groups or roles and application capabilities.");
+      const result = await replaceApplicationGrants(options.database, params.applicationId, input.grants as { type: "user" | "group" | "role"; id: string; capability: "access" | "lifecycle" }[], administrator.id);
+      if (!result.ok) throw new PortalError(result.reason === "principal_not_found" ? 404 : 400, result.reason === "principal_not_found" ? "not_found" : "bad_request", result.reason === "principal_not_found" ? "One of the selected users, groups or roles no longer exists." : "The application grant list is invalid.");
+      set.headers["cache-control"] = "no-store"; return { grants: await listApplicationGrants(options.database, params.applicationId) };
     })
     .get("/api/admin/users/:userId/effective-permissions", async ({ request, params, set }) => {
       if (!options.database) throw new PortalError(503, "unavailable", "Portal permission storage is unavailable.");
