@@ -222,7 +222,7 @@ if (adminUrl) {
       const initialPassword = "workspace-admin-test-password";
       expect(await bootstrapAdministrator(database, initialPassword)).toBe(true);
       await database.sql`UPDATE users SET must_change = false WHERE username = 'admin'`;
-      const app = createPortalApp({ database });
+      const app = createPortalApp({ database, appDirectory: { list: async () => [{ id: "vaultwarden", name: "Vaultwarden", description: "Password manager", url: "https://vaultwarden.example.invalid", version: "test", state: "healthy" }] } });
       const adminLogin = await app.handle(new Request("http://portal.test/api/auth/login", {
         method: "POST", headers: { "content-type": "application/json", origin: "http://portal.test" },
         body: JSON.stringify({ username: "admin", password: initialPassword }),
@@ -270,9 +270,17 @@ if (adminUrl) {
       expect(copy).toMatchObject({ name: "Engineering copy", icon: "code" });
       const update = await app.handle(new Request(`http://portal.test/api/workspaces/${copy.id}`, {
         method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
-        body: JSON.stringify({ name: "Operations", icon: "server" }),
+        body: JSON.stringify({ name: "Operations", icon: "server", layout: { version: 1, gap: 16, items: [{ id: "app-vaultwarden", kind: "application", applicationId: "vaultwarden", x: 0, y: 0, width: 8, height: 5 }] } }),
       }));
-      expect((await update.json()).workspace).toMatchObject({ name: "Operations", icon: "server" });
+      expect((await update.json()).workspace).toMatchObject({ name: "Operations", icon: "server", layout: { version: 1, gap: 16, items: [{ applicationId: "vaultwarden", width: 8 }] } });
+      const overlappingLayout = await app.handle(new Request(`http://portal.test/api/workspaces/${copy.id}`, {
+        method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
+        body: JSON.stringify({ layout: { version: 1, gap: 12, items: [
+          { id: "tile-one", kind: "application", applicationId: "vaultwarden", x: 0, y: 0, width: 7, height: 4 },
+          { id: "tile-two", kind: "application", applicationId: "vaultwarden", x: 6, y: 0, width: 6, height: 4 },
+        ] } }),
+      }));
+      expect(overlappingLayout.status).toBe(400);
       const order = await app.handle(new Request("http://portal.test/api/workspaces/order", {
         method: "PUT", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: adminCookie },
         body: JSON.stringify({ workspaceIds: [initial.workspaces[0]!.id, copy.id, engineering.id] }),
@@ -301,6 +309,11 @@ if (adminUrl) {
         body: JSON.stringify({ username: "workspace-owner", password: "a-workspace-owner-test-password" }),
       }));
       const otherCookie = otherLogin.headers.get("set-cookie")!.split(";")[0]!;
+      const unauthorizedApplication = await app.handle(new Request(`http://portal.test/api/workspaces/${initial.workspaces[0]!.id}`, {
+        method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: otherCookie },
+        body: JSON.stringify({ layout: { version: 1, gap: 12, items: [{ id: "app-vaultwarden", kind: "application", applicationId: "vaultwarden", x: 0, y: 0, width: 12, height: 5 }] } }),
+      }));
+      expect(unauthorizedApplication.status).toBe(403);
       expect((await (await app.handle(new Request("http://portal.test/api/workspaces", { headers: { cookie: otherCookie } }))).json()).workspaces).toMatchObject([{ name: "Home", isHome: true }]);
       const hiddenFromOther = await app.handle(new Request(`http://portal.test/api/workspaces/${engineering.id}`, {
         method: "PATCH", headers: { "content-type": "application/json", origin: "http://portal.test", cookie: otherCookie },

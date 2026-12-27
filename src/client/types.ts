@@ -19,5 +19,23 @@ export interface PortalWorkspace {
   icon?: string;
   isHome?: boolean;
   sortOrder?: number;
-  layout?: Record<string, unknown>;
+  layout?: WorkspaceLayout;
+}
+
+export interface WorkspaceApplicationItem {
+  id: string;
+  kind: "application";
+  applicationId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minimized?: boolean;
+  maximized?: boolean;
+}
+
+export interface WorkspaceLayout {
+  version: 1;
+  gap: number;
+  items: WorkspaceApplicationItem[];
 }

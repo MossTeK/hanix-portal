@@ -9,9 +9,25 @@ export interface PortalWorkspaceRecord {
   icon: WorkspaceIcon;
   isHome: boolean;
   sortOrder: number;
-  layout: Record<string, unknown>;
+  layout: WorkspaceLayout;
   updatedAt: string;
 }
+
+export interface WorkspaceLayout {
+  version: 1;
+  gap: number;
+  items: Array<{
+    id: string;
+    kind: "application";
+    applicationId: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>;
+}
+
+const emptyLayout: WorkspaceLayout = { version: 1, gap: 12, items: [] };
 
 export interface WorkspaceState {
   workspaces: PortalWorkspaceRecord[];
@@ -30,6 +46,35 @@ function validIcon(icon: unknown): icon is WorkspaceIcon {
   return typeof icon === "string" && workspaceIcons.some((item) => item === icon);
 }
 
+function validLayout(value: unknown): value is WorkspaceLayout {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const layout = value as Record<string, unknown>;
+  if (layout.version !== 1 || !Number.isInteger(layout.gap) || Number(layout.gap) < 4 || Number(layout.gap) > 32 || !Array.isArray(layout.items) || layout.items.length > 16) return false;
+  const ids = new Set<string>();
+  const normalized: WorkspaceLayout["items"] = [];
+  const validItems = layout.items.every((candidate) => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
+    const item = candidate as Record<string, unknown>;
+    if (typeof item.id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(item.id) || ids.has(item.id)
+      || item.kind !== "application" || typeof item.applicationId !== "string" || !/^[a-z][a-z0-9-]{1,62}$/.test(item.applicationId)) return false;
+    ids.add(item.id);
+    const { x, y, width, height } = item;
+    const validGeometry = Number.isInteger(x) && Number(x) >= 0 && Number(x) <= 11
+      && Number.isInteger(y) && Number(y) >= 0 && Number(y) <= 47
+      && Number.isInteger(width) && Number(width) >= 1 && Number(width) <= 12 - Number(x)
+      && Number.isInteger(height) && Number(height) >= 1 && Number(height) <= 48 - Number(y);
+    const validState = (item.minimized === undefined || typeof item.minimized === "boolean")
+      && (item.maximized === undefined || typeof item.maximized === "boolean");
+    if (!validGeometry || !validState) return false;
+    normalized.push(item as unknown as WorkspaceLayout["items"][number]);
+    return true;
+  });
+  if (!validItems) return false;
+  return normalized.every((item, index) => normalized.slice(index + 1).every((other) =>
+    item.x + item.width <= other.x || other.x + other.width <= item.x
+    || item.y + item.height <= other.y || other.y + other.height <= item.y));
+}
+
 function mapWorkspace(row: Record<string, unknown>): PortalWorkspaceRecord {
   const icon = String(row.icon);
   return {
@@ -39,8 +84,8 @@ function mapWorkspace(row: Record<string, unknown>): PortalWorkspaceRecord {
     isHome: row.is_home === true,
     sortOrder: Number(row.sort_order),
     layout: row.layout && typeof row.layout === "object" && !Array.isArray(row.layout)
-      ? row.layout as Record<string, unknown>
-      : { version: 1, items: [] },
+      ? { ...emptyLayout, ...row.layout as Record<string, unknown> } as WorkspaceLayout
+      : emptyLayout,
     updatedAt: new Date(String(row.updated_at)).toISOString(),
   };
 }
@@ -88,10 +133,11 @@ export async function createUserWorkspace(database: PortalDatabase, userId: stri
   }
 }
 
-export async function updateUserWorkspace(database: PortalDatabase, userId: string, workspaceId: string, input: { name?: unknown; icon?: unknown }): Promise<WorkspaceResult<PortalWorkspaceRecord>> {
-  if (!/^[1-9][0-9]{0,17}$/.test(workspaceId) || (input.name === undefined && input.icon === undefined)) return { ok: false, reason: "invalid" };
+export async function updateUserWorkspace(database: PortalDatabase, userId: string, workspaceId: string, input: { name?: unknown; icon?: unknown; layout?: unknown }): Promise<WorkspaceResult<PortalWorkspaceRecord>> {
+  if (!/^[1-9][0-9]{0,17}$/.test(workspaceId) || (input.name === undefined && input.icon === undefined && input.layout === undefined)) return { ok: false, reason: "invalid" };
   if (input.name !== undefined && !validName(input.name)) return { ok: false, reason: "invalid" };
   if (input.icon !== undefined && !validIcon(input.icon)) return { ok: false, reason: "invalid" };
+  if (input.layout !== undefined && !validLayout(input.layout)) return { ok: false, reason: "invalid" };
   try {
     return await database.sql.begin(async (transaction) => {
       const [existing] = await transaction`SELECT is_home FROM portal_workspaces WHERE user_id = ${userId} AND id = ${workspaceId} FOR UPDATE`;
@@ -101,6 +147,7 @@ export async function updateUserWorkspace(database: PortalDatabase, userId: stri
         UPDATE portal_workspaces SET
           name = COALESCE(${input.name === undefined ? null : String(input.name).trim()}, name),
           icon = COALESCE(${input.icon === undefined ? null : String(input.icon)}, icon),
+          layout = COALESCE(${input.layout === undefined ? null : JSON.stringify(input.layout)}::jsonb, layout),
           updated_at = now()
         WHERE user_id = ${userId} AND id = ${workspaceId}
         RETURNING id, name, icon, is_home, sort_order, layout, updated_at`;

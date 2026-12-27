@@ -24,7 +24,7 @@ const empty: PortalBootstrap = {
 
 export function App() {
   const [data, setData] = useState<PortalBootstrap>(import.meta.env.DEV
-    ? { session: previewSession, applications: previewApplications, applicationsAvailable: true, workspaces: previewWorkspaces, selectedWorkspaceId: previewWorkspaces[0]?.id ?? "" }
+    ? { session: previewSession, applications: previewApplications, applicationsAvailable: true, workspaces: previewWorkspaces, selectedWorkspaceId: previewWorkspaces.find((workspace) => workspace.isHome)?.id ?? "" }
     : empty);
   const [state, setState] = useState<StateKind>(import.meta.env.DEV ? "ready" : "loading");
   const [detail, setDetail] = useState("Sign in to load your Portal session.");

@@ -204,7 +204,24 @@ export function createPortalApp(options: CreatePortalAppOptions = {}) {
       if (!requestHasSameOrigin(request)) throw new PortalError(403, "forbidden", "This workspace request did not come from the Portal.");
       if (!options.database) throw new PortalError(503, "unavailable", "Portal workspace storage is unavailable.");
       const user = await requireWorkspaceUser(options.database, request, true);
-      const result = await updateUserWorkspace(options.database, user.id, params.workspaceId, body as { name?: unknown; icon?: unknown });
+      const input = body as { name?: unknown; icon?: unknown; layout?: unknown };
+      if (input?.layout !== undefined) {
+        if (!options.appDirectory) throw new PortalError(503, "unavailable", "The HaNix application directory is unavailable.");
+        let catalog;
+        try { catalog = await options.appDirectory.list(); }
+        catch { throw new PortalError(503, "unavailable", "The HaNix application directory is unavailable."); }
+        const items = (input.layout as { items?: unknown } | null)?.items;
+        if (Array.isArray(items)) {
+          for (const item of items) {
+            if (!item || typeof item !== "object" || !("applicationId" in item)) continue;
+            const applicationId = String((item as { applicationId: unknown }).applicationId);
+            if (!catalog.some((application) => application.id === applicationId) || !await canUserAccessApplication(options.database, user, applicationId, "access")) {
+              throw new PortalError(403, "forbidden", "A workspace application is not available to this account.");
+            }
+          }
+        }
+      }
+      const result = await updateUserWorkspace(options.database, user.id, params.workspaceId, input);
       if (!result.ok) throw workspaceProblem(result.reason);
       set.headers["cache-control"] = "no-store";
       return { workspace: result.value };

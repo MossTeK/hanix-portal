@@ -24,7 +24,9 @@ import { AdminGovernancePanel } from "./admin-governance";
 import { canSeeAdministration } from "./permissions";
 import { StatePanel, type StateKind } from "./state-panel";
 import { WorkspaceDirectory } from "./workspace-directory";
-import type { PortalApplication, PortalSession, PortalWorkspace } from "./types";
+import { WorkspaceCanvas } from "./workspace-canvas";
+import { addApplicationToLayout } from "./workspace-layout";
+import type { PortalApplication, PortalSession, PortalWorkspace, WorkspaceLayout } from "./types";
 
 type Destination =
   | { kind: "home" }
@@ -118,6 +120,9 @@ export function PortalShell({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [theme, setTheme] = useState(readTheme);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [workspaceEditing, setWorkspaceEditing] = useState(false);
+  const [workspaceDraft, setWorkspaceDraft] = useState<{ workspaceId: string; layout: WorkspaceLayout } | null>(null);
   const hasAdmin = canSeeAdministration(session);
   const isAuthenticated = session.username.length > 0;
   const selectedWorkspace = workspaces.find((workspace) => workspace.id === selectedWorkspaceId) ?? workspaces.find((workspace) => workspace.isHome);
@@ -130,6 +135,13 @@ export function PortalShell({
       ? { kind: "home" }
       : { kind: "workspace", id: selectedWorkspace.id, name: selectedWorkspace.name });
   }, [isAuthenticated, selectedWorkspaceId]);
+
+  useEffect(() => {
+    if (workspaceDraft && workspaceDraft.workspaceId !== selectedWorkspaceId) {
+      setWorkspaceDraft(null);
+      setWorkspaceEditing(false);
+    }
+  }, [selectedWorkspaceId, workspaceDraft]);
 
   function openWorkspace(workspace: PortalWorkspace) {
     setDestination(workspace.isHome ? { kind: "home" } : { kind: "workspace", id: workspace.id, name: workspace.name });
@@ -168,14 +180,62 @@ export function PortalShell({
     window.localStorage.setItem("hanix-portal-theme", next);
   }
 
-  function openApplication(application: PortalApplication) {
-    setDestination({ kind: "application", id: application.id, name: application.name });
+  async function openApplication(application: PortalApplication) {
+    if (!selectedWorkspace) return;
+    const savedLayout = selectedWorkspace.layout?.version === 1 && Array.isArray(selectedWorkspace.layout.items)
+      ? selectedWorkspace.layout
+      : { version: 1 as const, gap: 12, items: [] };
+    const layout = workspaceDraft?.workspaceId === selectedWorkspace.id ? workspaceDraft.layout : savedLayout;
+    const next = addApplicationToLayout(layout, application.id, `app-${crypto.randomUUID().slice(0, 12)}`);
+    if (!next) {
+      setWorkspaceError("This workspace has reached its supported application panel limit.");
+      return;
+    }
+    if (workspaceEditing) {
+      if (next !== layout) setWorkspaceDraft({ workspaceId: selectedWorkspace.id, layout: next });
+    } else if (next !== layout) {
+      try {
+        setWorkspaceError("");
+        await onWorkspaceAction(`/api/workspaces/${encodeURIComponent(selectedWorkspace.id)}`, "PATCH", { layout: next });
+      } catch (error) {
+        setWorkspaceError(error instanceof Error ? error.message : "The application could not be added to this workspace.");
+        return;
+      }
+    }
+    setDestination(selectedWorkspace.isHome
+      ? { kind: "home" }
+      : { kind: "workspace", id: selectedWorkspace.id, name: selectedWorkspace.name });
     setMobileOpen(false);
+    window.requestAnimationFrame(() => document.querySelector(`[data-workspace-item]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  }
+
+  function beginWorkspaceEdit() {
+    if (!selectedWorkspace) return;
+    setWorkspaceDraft({ workspaceId: selectedWorkspace.id, layout: structuredClone(selectedWorkspace.layout ?? { version: 1, gap: 12, items: [] }) });
+    setWorkspaceError("");
+    setWorkspaceEditing(true);
+  }
+
+  function cancelWorkspaceEdit() {
+    setWorkspaceDraft(null);
+    setWorkspaceEditing(false);
+  }
+
+  async function saveWorkspaceEdit() {
+    if (!selectedWorkspace || workspaceDraft?.workspaceId !== selectedWorkspace.id) return;
+    try {
+      setWorkspaceError("");
+      await onWorkspaceAction(`/api/workspaces/${encodeURIComponent(selectedWorkspace.id)}`, "PATCH", { layout: workspaceDraft.layout });
+      setWorkspaceDraft(null);
+      setWorkspaceEditing(false);
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : "The workspace layout could not be saved.");
+    }
   }
 
   return (
     <div
-      className={`portal-shell${collapsed ? " is-collapsed" : ""}${mobileOpen ? " mobile-open" : ""}`}
+      className={`portal-shell${collapsed ? " is-collapsed" : ""}${mobileOpen ? " mobile-open" : ""}${workspaceEditing ? " is-editing-workspace" : ""}`}
       onKeyDown={(event) => event.key === "Escape" && setMobileOpen(false)}
     >
       <a className="skip-link" href="#main-content">Skip to content</a>
@@ -366,9 +426,10 @@ export function PortalShell({
               <Bell size={19} />
             </Button>}
             {isAuthenticated && destination.kind !== "admin" && (
-              <Button className="edit-workspace-button" intent="primary" onClick={() => setDestination({ kind: "workspace", id: selectedWorkspace?.id ?? "home", name: activeWorkspace })}>
-                Edit workspace
-              </Button>
+              workspaceEditing ? <>
+                <Button className="edit-workspace-button workspace-edit-cancel" intent="quiet" onClick={cancelWorkspaceEdit}>Cancel</Button>
+                <Button className="edit-workspace-button workspace-edit-save" intent="primary" onClick={() => void saveWorkspaceEdit()}>Save layout</Button>
+              </> : <Button className="edit-workspace-button workspace-edit-entry" intent="primary" aria-pressed={false} onClick={beginWorkspaceEdit}><span className="desktop-edit-label">Edit workspace</span><span className="mobile-edit-label">Edit</span></Button>
             )}
             <span className="topbar-divider" aria-hidden="true" />
             <Button intent="quiet" size="icon" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} onClick={toggleTheme}>
@@ -428,12 +489,6 @@ export function PortalShell({
                   }} onAction={onWorkspaceAction} />
                 )}
               </section>
-            ) : destination.kind === "application" ? (
-              <section className="application-placeholder">
-                <p className="eyebrow">CURRENT WORKSPACE · {activeWorkspace}</p>
-                <h2>{destination.name}</h2>
-                <StatePanel kind="empty" title="Application view is not configured" detail="This preview does not invent an application origin. The registered app will open here after the authorized catalog is connected." />
-              </section>
             ) : (
               <section className="home-canvas">
                 <div className="home-welcome">
@@ -444,12 +499,12 @@ export function PortalShell({
                   </div>
                   <span className="workspace-badge"><Home size={15} aria-hidden="true" />{destination.kind === "home" ? "Default workspace" : "Saved workspace"}</span>
                 </div>
-                <StatePanel
-                  kind="empty"
-                  title="Start with an empty canvas"
-                  detail="Add an approved application or widget when workspace editing is available. Your layout will be saved to your account."
-                  action={{ label: "Open element library", onClick: () => setDestination({ kind: "workspace", id: "home", name: activeWorkspace }) }}
-                />
+                {workspaceError && <StatePanel kind="error" title="Could not open application" detail={workspaceError} />}
+                {selectedWorkspace && <WorkspaceCanvas workspace={workspaceDraft?.workspaceId === selectedWorkspace.id
+                  ? { ...selectedWorkspace, layout: workspaceDraft.layout }
+                  : selectedWorkspace} applications={applications} editing={workspaceEditing} onLayoutChange={(layout) => {
+                    if (workspaceEditing) setWorkspaceDraft({ workspaceId: selectedWorkspace.id, layout });
+                  }} onSave={saveWorkspaceEdit} onCancel={cancelWorkspaceEdit} />}
               </section>
             )}
           </main>

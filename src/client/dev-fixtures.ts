@@ -12,6 +12,7 @@ export const previewApplications: PortalApplication[] = [
 ];
 
 export const previewWorkspaces: PortalWorkspace[] = [
+  { id: "preview-home", name: "Home", isHome: true },
   { id: "preview-work", name: "Work" },
   { id: "preview-lab", name: "Lab" },
 ];
