@@ -8,12 +8,16 @@ import { ControllerApplicationDirectory } from "./application-directory";
 const config = readRuntimeConfig(process.env);
 let oidc: PortalOidcClient | undefined;
 if (config.oidc) {
+  let clientSecret = "";
   try {
-    const clientSecret = (await Bun.file(config.oidc.clientSecretFile).text()).trim();
+    clientSecret = (await Bun.file(config.oidc.clientSecretFile).text()).trim();
     oidc = await PortalOidcClient.discover({ ...config.oidc, clientSecret });
     console.info("Portal Authentik OIDC provider discovery succeeded.");
-  } catch {
-    console.error("Portal Authentik OIDC is unavailable; local sign-in remains enabled.");
+  } catch (error) {
+    const detail = error instanceof Error
+      ? `${error.name}: ${error.message.replaceAll(clientSecret, "[redacted]")}`
+      : "Unknown discovery error";
+    console.error(`Portal Authentik OIDC is unavailable; local sign-in remains enabled. ${detail}`);
   }
 }
 let database: PortalDatabase | undefined;
