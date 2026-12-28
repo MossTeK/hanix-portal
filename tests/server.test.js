@@ -187,6 +187,9 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     const user = (await (await fetch(`${base}/api/admin/users`, { headers: adminHeaders })).json()).find((item) => item.username === "granted-reader");
     const updateGroup = await fetch(`${base}/api/admin/groups/${group.id}`, { method: "PATCH", headers: adminHeaders, body: JSON.stringify({ name: "project-readers", role: "viewer", userIds: [user.id], appIds: [app.id] }) });
     expect(updateGroup.status).toBe(200);
+    expect((await (await fetch(`${base}/api/admin/groups`, { headers: adminHeaders })).json()).find((item) => item.id === group.id)).toMatchObject({ userIds: String(user.id), appIds: String(app.id) });
+    const roleUpdate = await fetch(`${base}/api/admin/users/${user.id}`, { method: "PATCH", headers: adminHeaders, body: JSON.stringify({ role: "operator", groupIds: [group.id] }) });
+    expect(roleUpdate.status).toBe(200);
 
     const deniedCreate = await fetch(`${base}/api/admin/users`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "attacker", password: "not-used-in-live", role: "administrator" }) });
     expect(deniedCreate.status).toBe(403);
@@ -197,6 +200,17 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     expect((await fetch(`${base}/api/admin/operations/${operation.operationId}`, { headers: readerHeaders })).status).toBe(403);
     expect((await (await fetch(`${base}/api/apps`, { headers: readerHeaders })).json()).map((item) => item.name)).toContain("Project board");
     expect((await fetch(`${base}/api/apps/${app.id}/frame`, { headers: readerHeaders, redirect: "manual" })).status).toBe(403);
+    const reset = await fetch(`${base}/api/admin/users/${user.id}/password`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ password: "reader-reset-test-password" }) });
+    expect(reset.status).toBe(200);
+    expect((await fetch(`${base}/api/apps`, { headers: readerHeaders })).status).toBe(401);
+    const resetLogin = await login("granted-reader", "reader-reset-test-password");
+    expect(resetLogin.status).toBe(200);
+    const resetCookie = resetLogin.headers.get("set-cookie").split(";", 1)[0];
+    expect((await resetLogin.json()).mustChange).toBe(true);
+    expect((await fetch(`${base}/api/apps`, { headers: { cookie: resetCookie } })).status).toBe(401);
+    const changed = await fetch(`${base}/api/password`, { method: "POST", headers: { cookie: resetCookie, "content-type": "application/json" }, body: JSON.stringify({ password: "reader-rotated-password-2026" }) });
+    expect(changed.status).toBe(200);
+    expect((await fetch(`${base}/api/apps`, { headers: { cookie: resetCookie } })).status).toBe(200);
 
     const ungrantedCreate = await fetch(`${base}/api/admin/users`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ username: "ungranted-reader", password: "reader-test-password-strong", role: "viewer" }) });
     expect(ungrantedCreate.status).toBe(201);

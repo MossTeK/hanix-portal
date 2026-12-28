@@ -342,7 +342,7 @@ function startShell(user) {
     const actionList = (id, entries, label, endpoint, method = "PATCH") => {
       const target = document.querySelector(`#${id}`);
       if (!target || !Array.isArray(entries)) return;
-      target.parentElement.querySelectorAll(".admin-actions").forEach((item) => item.remove());
+      if (target.nextElementSibling?.classList.contains("admin-actions")) target.nextElementSibling.remove();
       const actions = document.createElement("div");
       actions.className = "admin-actions";
       entries.forEach((entry) => {
@@ -357,6 +357,52 @@ function startShell(user) {
           if (result.response.ok) loadAdmin();
         });
         actions.append(button);
+        if (id === "users") {
+          const access = document.createElement("details");
+          access.className = "admin-access-editor";
+          const summary = document.createElement("summary");
+          summary.textContent = `Edit access: ${entry.username}`;
+          const form = document.createElement("form");
+          const role = document.createElement("select");
+          role.name = "role";
+          ["viewer", "operator", "administrator"].forEach((value) => role.add(new Option(value, value, false, value === entry.role)));
+          const roleLabel = document.createElement("label"); roleLabel.textContent = "Role"; roleLabel.append(role);
+          const groups = document.createElement("select"); groups.name = "groupIds"; groups.multiple = true;
+          records[1].body.forEach((group) => groups.add(new Option(group.name, group.id, false, String(group.userIds || "").split(",").includes(String(entry.id)))));
+          const groupLabel = document.createElement("label"); groupLabel.textContent = "Access groups"; groupLabel.append(groups);
+          const save = document.createElement("button"); save.type = "submit"; save.textContent = "Save user access";
+          form.append(roleLabel, groupLabel, save);
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const result = await request(`${endpoint}/${entry.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ role: role.value, groupIds: [...groups.selectedOptions].map((item) => Number(item.value)) }) });
+            feedback.textContent = result.response.ok ? "User access saved." : result.body.error || "Unable to save access.";
+            if (result.response.ok) loadAdmin();
+          });
+          access.append(summary, form); actions.append(access);
+        }
+        if (id === "groups") {
+          const access = document.createElement("details");
+          access.className = "admin-access-editor";
+          const summary = document.createElement("summary"); summary.textContent = `Edit group: ${entry.name}`;
+          const form = document.createElement("form");
+          const name = document.createElement("input"); name.name = "name"; name.required = true; name.value = entry.name;
+          const nameLabel = document.createElement("label"); nameLabel.textContent = "Name"; nameLabel.append(name);
+          const role = document.createElement("select"); role.name = "role";
+          ["viewer", "operator", "administrator"].forEach((value) => role.add(new Option(value, value, false, value === entry.role)));
+          const roleLabel = document.createElement("label"); roleLabel.textContent = "Role"; roleLabel.append(role);
+          const selector = (field, labelText, items, selected) => { const select = document.createElement("select"); select.name = field; select.multiple = true; items.forEach((item) => select.add(new Option(item.name || item.username, item.id, false, selected.includes(String(item.id))))); const label = document.createElement("label"); label.textContent = labelText; label.append(select); return select; };
+          const users = selector("userIds", "Members", records[0].body, String(entry.userIds || "").split(",").filter(Boolean));
+          const apps = selector("appIds", "Granted applications", records[2].body, String(entry.appIds || "").split(",").filter(Boolean));
+          const save = document.createElement("button"); save.type = "submit"; save.textContent = "Save group access";
+          form.append(nameLabel, roleLabel, users, apps, save);
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const result = await request(`${endpoint}/${entry.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.value, role: role.value, userIds: [...users.selectedOptions].map((item) => Number(item.value)), appIds: [...apps.selectedOptions].map((item) => Number(item.value)) }) });
+            feedback.textContent = result.response.ok ? "Group access saved." : result.body.error || "Unable to save group access.";
+            if (result.response.ok) loadAdmin();
+          });
+          access.append(summary, form); actions.append(access);
+        }
         if (id === "users") {
           const reset = document.createElement("button");
           reset.type = "button";
@@ -385,15 +431,22 @@ function startShell(user) {
     document.querySelector("#providers").textContent = JSON.stringify(providers.body, null, 2);
     const addGroupSelector = (formId) => {
       const form = document.querySelector(formId);
-      if (!form || form.querySelector("[name=groupIds]")) return;
-      const label = document.createElement("label");
-      label.textContent = "Access groups";
-      const select = document.createElement("select");
-      select.name = "groupIds";
+      if (!form) return;
+      let label = form.querySelector("[name=groupIds]")?.closest("label");
+      let select = label?.querySelector("select");
+      if (!select) {
+        label = document.createElement("label");
+        label.textContent = "Access groups";
+        select = document.createElement("select");
+        select.name = "groupIds";
+        select.multiple = true;
+        label.append(select);
+        form.insertBefore(label, form.lastElementChild);
+      }
+      const selected = new Set([...select.selectedOptions].map((option) => option.value));
+      select.replaceChildren();
       select.multiple = true;
-      records[1].body.forEach((group) => select.add(new Option(group.name, group.id)));
-      label.append(select);
-      form.insertBefore(label, form.lastElementChild);
+      records[1].body.forEach((group) => select.add(new Option(group.name, group.id, false, selected.has(String(group.id)))));
     };
     addGroupSelector("#user-form");
     addGroupSelector("#app-form");
