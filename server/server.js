@@ -403,7 +403,7 @@ export async function createServer() {
       if (url.pathname === "/api/admin/fleet" && request.method === "GET") {
         if (!session || session.role !== "administrator" || session.must_change) return Response.json({ error: "forbidden" }, { status: 403 });
         const current = await snapshot();
-        return Response.json({ groups: [{ name: "cluster", nodes: current.nodes }], nodes: current.nodes, members: current.etcd?.members ?? [], etcdHealth: current.etcd?.health ?? null, mutation: "fleet topology changes require the private fleet workflow" });
+        return Response.json({ state: current.state, groups: [{ name: "cluster", nodes: current.nodes }], nodes: current.nodes, members: current.etcd?.members ?? [], etcdHealth: current.etcd?.health ?? null, mutation: "fleet topology changes require the private fleet workflow" });
       }
       if (url.pathname === "/api/admin/operations/move" && request.method === "POST") {
         if (!session || session.role !== "administrator" || session.must_change) return Response.json({ error: "forbidden" }, { status: 403 });

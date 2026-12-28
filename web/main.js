@@ -251,6 +251,7 @@ function startShell(user) {
         "/api/admin/fleet",
       ].map((endpoint) => request(endpoint)),
     );
+    const data = records[4].body || {};
     ["users", "groups", "admin-apps", "audit"].forEach((id, index) => {
       const target = document.querySelector(`#${id}`);
       if (target)
@@ -261,7 +262,6 @@ function startShell(user) {
     if (!fleet.parentElement) { const heading = document.createElement("h2"); heading.textContent = "Fleet groups and nodes"; document.querySelector(".admin-card").append(heading, fleet); }
     const overview = document.querySelector("#fleet-overview");
     if (overview) {
-      const data = records[4].body || {};
       overview.replaceChildren();
       const quorum = data.members?.length ? (data.etcdHealth?.quorum === true ? "quorum healthy" : data.etcdHealth?.quorum === false ? "quorum unavailable" : "quorum unknown") : "membership unavailable";
       const summary = document.createElement("p");

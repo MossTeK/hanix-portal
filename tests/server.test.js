@@ -149,6 +149,11 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     const adminCookie = adminLogin.headers.get("set-cookie").split(";", 1)[0];
     const adminHeaders = { cookie: adminCookie, "content-type": "application/json" };
     expect((await fetch(`${base}/api/admin/users`, { headers: adminHeaders })).status).toBe(200);
+    const fleetResponse = await fetch(`${base}/api/admin/fleet`, { headers: adminHeaders });
+    expect(fleetResponse.status).toBe(200);
+    const fleet = await fleetResponse.json();
+    expect(typeof fleet.state).toBe("string");
+    expect(Array.isArray(fleet.nodes)).toBe(true);
     expect((await fetch(`${base}/api/admin/operations/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ instanceId: "web", targetNode: "node2", confirmed: true }) })).status).toBe(403);
     const move = await fetch(`${base}/api/admin/operations/move`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ instanceId: "web", targetNode: "node2", confirmed: true }) });
     expect(move.status).toBe(202);
