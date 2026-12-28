@@ -51,6 +51,8 @@ in {
         User = settings.user;
         Group = settings.group;
         Restart = "on-failure";
+        KillSignal = "SIGTERM";
+        TimeoutStopSec = "${toString settings.shutdownTimeout}s";
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;
