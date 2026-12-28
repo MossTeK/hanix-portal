@@ -72,12 +72,14 @@ async function authenticate(page, baseUrl, loginScreenshot) {
       await provider.click();
       providerSelected = true;
       authMethod = "authentik";
-      await page.waitForTimeout(500);
+      await page.locator(
+        'input[type="email"], input[name="uidField"], input[name="username"], input[name="email"]',
+      ).first().waitFor({ state: "visible", timeout: 15_000 });
       continue;
     }
 
     const password = page.locator('input[type="password"]').first();
-    if (await password.count()) {
+    if (await password.count() && await password.isVisible().catch(() => false)) {
       const isLocalPortalForm = (await page.locator("#login-form").count()) > 0
         || (await page.getByRole("button", { name: /password reset token/i }).count()) > 0;
       if (lastSubmittedStep === "password") break;
@@ -100,7 +102,7 @@ async function authenticate(page, baseUrl, loginScreenshot) {
       }
       await submitForm(page);
       lastSubmittedStep = "password";
-      await page.waitForTimeout(900);
+      await page.locator('nav[aria-label="Primary navigation"]').waitFor({ state: "visible", timeout: 20_000 }).catch(() => null);
       continue;
     }
 
@@ -112,7 +114,7 @@ async function authenticate(page, baseUrl, loginScreenshot) {
       await identityOnly.fill(process.env.AKADMIN_EMAIL);
       await submitForm(page);
       lastSubmittedStep = "identity";
-      await page.waitForTimeout(500);
+      await page.locator('input[type="password"]').first().waitFor({ state: "visible", timeout: 15_000 }).catch(() => null);
       continue;
     }
     await page.waitForTimeout(500);
@@ -286,6 +288,30 @@ async function runTarget(name, baseUrl) {
       await adminLink.click();
       await page.getByRole("heading", { name: "Administration" }).waitFor();
       await page.locator("#users").waitFor();
+      await page.waitForFunction(() => !document.querySelector("#fleet-overview")?.textContent.includes("Loading current node"));
+      await page.waitForFunction(() => !document.querySelector("#fleet-operations")?.textContent.includes("Loading controller operations"));
+      const fleet = await page.evaluate(async () => {
+        const [fleetResponse, appsResponse] = await Promise.all([fetch("/api/admin/fleet"), fetch("/api/apps")]);
+        const value = fleetResponse.ok ? await fleetResponse.json() : {};
+        const apps = appsResponse.ok ? await appsResponse.json() : [];
+        return {
+          fleetStatus: fleetResponse.status,
+          state: value.state,
+          nodes: value.nodes?.length ?? 0,
+          hasQuorumObservation: typeof value.etcdHealth?.quorum === "boolean",
+          registryApps: apps.filter((item) => item.registryManaged).length,
+        };
+      });
+      assert.equal(fleet.fleetStatus, 200);
+      assert.equal(typeof fleet.state, "string", "live fleet state must be present for placement safety checks");
+      assert.equal(await page.locator(".fleet-operation-row").count(), fleet.registryApps, "each observable registry app must render a placement row");
+      assert.ok(!diagnostics.consoleErrors.some((error) => /data is not defined/i.test(error)), "admin placement must render without a runtime error");
+      const unauthenticated = await page.evaluate(async () => (await fetch("/api/admin/fleet", { credentials: "omit" })).status);
+      assert.equal(unauthenticated, 403, "read-only requests must not access administrator fleet data");
+      const invalidMove = await page.evaluate(async () => (await fetch("/api/admin/operations/move", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status);
+      assert.equal(invalidMove, 400, "invalid move requests must fail before contacting the controller");
+      const unknownOperation = await page.evaluate(async () => (await fetch("/api/admin/operations/00000000-0000-4000-8000-000000000000")).status);
+      assert.equal(unknownOperation, 404, "unknown operation status must be reported safely");
       const rejected = await page.evaluate(async () => {
         const response = await fetch("/api/admin/apps", {
           method: "POST",
