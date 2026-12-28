@@ -53,7 +53,7 @@ async function submitForm(page) {
   else await page.keyboard.press("Enter");
 }
 
-async function authenticate(page, baseUrl, loginScreenshot) {
+async function authenticate(page, baseUrl, loginScreenshot, authFailureScreenshot) {
   const providerRequest = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/providers",
     { timeout: 3_000 },
@@ -74,10 +74,27 @@ async function authenticate(page, baseUrl, loginScreenshot) {
       await provider.click();
       providerSelected = true;
       authMethod = "authentik";
-      await page.locator(
-        'input[type="email"], input[name="uidField"], input[name="username"], input[name="email"]',
-      ).first().waitFor({ state: "visible", timeout: 15_000 });
       continue;
+    }
+
+    if (providerSelected) {
+      const authentikIdentity = page.getByRole("textbox", { name: /email or username/i }).first();
+      if (await authentikIdentity.count() && await authentikIdentity.isVisible()) {
+        await authentikIdentity.fill(process.env.AKADMIN_EMAIL);
+        await submitForm(page);
+        lastSubmittedStep = "authentik-identity";
+        await page.getByLabel(/password/i).first().waitFor({ state: "visible", timeout: 15_000 }).catch(() => null);
+        continue;
+      }
+      const authentikPassword = page.getByLabel(/password/i).first();
+      if (await authentikPassword.count() && await authentikPassword.isVisible()) {
+        if (lastSubmittedStep === "authentik-password") break;
+        await authentikPassword.fill(process.env.AKADMIN_PASS);
+        await submitForm(page);
+        lastSubmittedStep = "authentik-password";
+        await page.locator('nav[aria-label="Primary navigation"]').waitFor({ state: "visible", timeout: 20_000 }).catch(() => null);
+        continue;
+      }
     }
 
     const password = page.locator('input[type="password"]').first();
@@ -122,6 +139,7 @@ async function authenticate(page, baseUrl, loginScreenshot) {
     await page.waitForTimeout(500);
   }
   if (!(await page.locator('nav[aria-label="Primary navigation"]').count())) {
+    await page.screenshot({ path: authFailureScreenshot, mask: await page.locator("input").all() });
     const context = await page.evaluate(() => ({
       page: `${location.origin}${location.pathname}`,
       title: document.title,
@@ -138,7 +156,7 @@ async function runTarget(name, baseUrl) {
   const url = new URL(baseUrl);
   const output = join(resultsRoot, name);
   await mkdir(output, { recursive: true });
-  const diagnostics = { target: url.origin, checks: [], trace: [], consoleErrors: [], failedRequests: [], httpErrors: [] };
+  const diagnostics = { target: url.origin, checks: [], trace: [], consoleErrors: [], pageErrors: [], failedRequests: [], httpErrors: [] };
   const context = await browser.newContext({
     viewport: { width: 1365, height: 900 },
     ...(process.env.PORTAL_BROWSER_STORAGE_STATE ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE } : {}),
@@ -165,6 +183,7 @@ async function runTarget(name, baseUrl) {
   page.on("console", (message) => {
     if (message.type() === "error") diagnostics.consoleErrors.push(redact(message.text()));
   });
+  page.on("pageerror", (error) => diagnostics.pageErrors.push(redact(error.message)));
   page.on("requestfailed", (request) => {
     const failedUrl = new URL(request.url());
     diagnostics.failedRequests.push({ method: request.method(), path: failedUrl.pathname, error: redact(request.failure()?.errorText) });
@@ -181,7 +200,7 @@ async function runTarget(name, baseUrl) {
   try {
     let authMethod = "unknown";
     await check("Portal login reaches usable Home", async () => {
-      authMethod = await authenticate(page, baseUrl, join(output, "login-screen.png"));
+      authMethod = await authenticate(page, baseUrl, join(output, "login-screen.png"), join(output, "login-flow-failure.png"));
       diagnostics.authMethod = authMethod;
       await page.getByRole("heading", { name: "Home" }).waitFor();
       assert.equal(await page.locator("nav[aria-label='Primary navigation']").isVisible(), true);
@@ -360,6 +379,31 @@ async function runTarget(name, baseUrl) {
       await page.waitForFunction((expected) => document.body.classList.contains("light") === expected, wasLight);
     });
 
+    await check("late telemetry response after navigation is ignored", async () => {
+      let releaseHistory;
+      let historyStarted;
+      const historyStartedPromise = new Promise((resolve) => { historyStarted = resolve; });
+      const holdHistory = new Promise((resolve) => { releaseHistory = resolve; });
+      await page.route("**/api/status/history?limit=30", async (route) => {
+        historyStarted();
+        await holdHistory;
+        await route.continue();
+      });
+      try {
+        await page.getByRole("button", { name: /Cluster status/ }).click();
+        await historyStartedPromise;
+        await page.locator('button[data-view="home"]').click();
+        const historyResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/status/history");
+        releaseHistory();
+        await historyResponse;
+        await page.waitForTimeout(100);
+        assert.equal(diagnostics.pageErrors.length, 0, "a late telemetry response must not update a removed status view");
+      } finally {
+        releaseHistory();
+        await page.unroute("**/api/status/history?limit=30");
+      }
+    });
+
     if (name === "staging" && stagingMutationsEnabled) {
       await check("Home and workspace application editing persist and clean up", async () => {
         temporaryWorkspace = `browser-check-${Date.now()}`;
@@ -390,7 +434,11 @@ async function runTarget(name, baseUrl) {
         assert.equal(await page.locator(".workspace-pane").count(), 2, "workspace app and widget panes must persist across reload");
         await page.locator('.workspace-pane button[aria-label="Maximize pane"]').first().click();
         await page.locator(".workspace-pane.maximized").waitFor();
-        await page.locator('.workspace-pane button[aria-label="Minimize pane"]').first().click();
+        const minimize = page.locator('.workspace-pane button[aria-label="Minimize pane"]').first();
+        await minimize.scrollIntoViewIfNeeded();
+        const bounds = await minimize.boundingBox();
+        assert.ok(bounds, "the workspace minimize control must be visible");
+        await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
         await page.locator(".workspace-pane.minimized").waitFor();
       });
     } else {
@@ -432,6 +480,18 @@ async function runTarget(name, baseUrl) {
         fatalError ||= error;
       }
     }
+    const runtimeError = diagnostics.pageErrors[0];
+    diagnostics.checks.push({
+      name: "browser has no uncaught runtime errors",
+      passed: !runtimeError,
+      ...(runtimeError ? { error: runtimeError } : {}),
+    });
+    diagnostics.trace.push({
+      action: "browser has no uncaught runtime errors",
+      result: runtimeError ? "failed" : "passed",
+      durationMs: 0,
+    });
+    if (runtimeError) fatalError ||= new Error(`uncaught browser runtime error: ${runtimeError}`);
     await context.close();
     await writeFile(join(output, "diagnostics.json"), `${JSON.stringify(diagnostics, null, 2)}\n`, { mode: 0o600 });
     await writeFile(join(output, "trace.json"), `${JSON.stringify(diagnostics.trace, null, 2)}\n`, { mode: 0o600 });
