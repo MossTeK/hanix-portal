@@ -65,7 +65,9 @@ async function authenticate(page, baseUrl, loginScreenshot) {
   let providerSelected = false;
   let lastSubmittedStep;
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    if (await page.locator('nav[aria-label="Primary navigation"]').count()) return authMethod;
+    if (await page.locator('nav[aria-label="Primary navigation"]').count()) {
+      return process.env.PORTAL_BROWSER_AUTHENTIK_SESSION === "1" ? "authentik-existing-session" : authMethod;
+    }
 
     const provider = page.locator(".provider-login a").first();
     if (!providerSelected && await provider.count()) {
@@ -137,7 +139,11 @@ async function runTarget(name, baseUrl) {
   const output = join(resultsRoot, name);
   await mkdir(output, { recursive: true });
   const diagnostics = { target: url.origin, checks: [], trace: [], consoleErrors: [], failedRequests: [], httpErrors: [] };
-  const page = await browser.newPage({ viewport: { width: 1365, height: 900 } });
+  const context = await browser.newContext({
+    viewport: { width: 1365, height: 900 },
+    ...(process.env.PORTAL_BROWSER_STORAGE_STATE ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE } : {}),
+  });
+  const page = await context.newPage();
   let authenticated = false;
   const check = async (label, fn) => {
     if (!authenticated && !["Portal login reaches usable Home", "Authentik provider login"].includes(label)) {
@@ -190,7 +196,15 @@ async function runTarget(name, baseUrl) {
     });
     await check("Authentik provider login", async () => {
       if (name === "staging") assert.ok(["authentik", "local"].includes(authMethod));
-      else assert.equal(authMethod, "authentik", "the deployed Portal must expose and complete Authentik sign-in");
+      else if (authMethod === "authentik-existing-session" && process.env.PORTAL_BROWSER_AUTHENTIK_SESSION === "1") {
+        const identity = await page.evaluate(async () => {
+          const response = await fetch("/api/me");
+          const value = response.ok ? await response.json() : {};
+          return { status: response.status, administrator: value.role === "administrator" };
+        });
+        assert.equal(identity.status, 200, "the returning Authentik session must remain authenticated");
+        assert.equal(identity.administrator, true, "the returning Authentik session must retain its authorized role");
+      } else assert.equal(authMethod, "authentik", "the deployed Portal must expose and complete Authentik sign-in");
     });
 
     await check("authorized application directory and denied application route", async () => {
@@ -416,7 +430,7 @@ async function runTarget(name, baseUrl) {
         fatalError ||= error;
       }
     }
-    await page.close();
+    await context.close();
     await writeFile(join(output, "diagnostics.json"), `${JSON.stringify(diagnostics, null, 2)}\n`, { mode: 0o600 });
     await writeFile(join(output, "trace.json"), `${JSON.stringify(diagnostics.trace, null, 2)}\n`, { mode: 0o600 });
     allResults.push({
