@@ -666,10 +666,14 @@ function startShell(user) {
     control.setAttribute("aria-label", value ? "Expand sidebar" : "Collapse sidebar");
     control.title = value ? "Expand sidebar" : "Collapse sidebar";
   };
-  const setTheme = (light) => {
+  const setTheme = (light, persist = true) => {
     document.body.classList.toggle("light", light);
     preferences.theme = light ? "light" : "dark";
-    request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(preferences), keepalive: true });
+    const pendingThemeKey = "hanix-theme-pending";
+    if (persist) {
+      localStorage.setItem(pendingThemeKey, preferences.theme);
+      request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(preferences), keepalive: true });
+    }
     document.querySelector("#theme").firstChild.textContent = light
       ? "☼ "
       : "◐ ";
@@ -767,7 +771,12 @@ function startShell(user) {
   request("/api/preferences").then(async (result) => {
     preferences = result.response.ok ? result.body : {};
     preferencesLoaded = true;
-    setTheme(preferences.theme === "light");
+    const pendingTheme = localStorage.getItem("hanix-theme-pending");
+    if (pendingTheme === "light" || pendingTheme === "dark") {
+      const light = pendingTheme === "light";
+      setTheme(light, preferences.theme !== pendingTheme);
+      if (preferences.theme === pendingTheme) localStorage.removeItem("hanix-theme-pending");
+    } else setTheme(preferences.theme === "light", false);
     renderRecentApps();
     const layout = document.querySelector("#home-layout");
     if (layout) layout.value = preferences.homeLayout || "cards";
