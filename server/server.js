@@ -65,8 +65,7 @@ async function snapshot() {
         const liveNodes = nodes.map((node) => {
           const resource = resources.get(node.endpoint) ?? {};
           const online = observed.some((url) => url.includes(node.endpoint));
-          const agentAge = Date.now() / 1000 - resource.observedAt;
-          const agentFresh = Number.isFinite(resource.observedAt) && agentAge >= -5 && agentAge <= 30;
+          const agentFresh = isFreshAgentObservation(resource);
           return { ...node, ...resource, state: online && agentFresh ? "available" : "unknown", source: online && agentFresh ? "etcd and fresh agent report" : online ? "etcd membership only; node report stale or missing" : "unobserved" };
         });
         return record({ state: "available", nodes: liveNodes, etcd });
@@ -74,6 +73,13 @@ async function snapshot() {
     } catch {}
   }
   return record({ state: "unknown", nodes, reason: "cluster telemetry unavailable" });
+}
+
+/** Agent resource observedAt uses a monotonic clock; use its wall-clock ISO companion for freshness. */
+export function isFreshAgentObservation(resource, now = Date.now()) {
+  const observedAt = Date.parse(resource?.observedAtIso ?? "");
+  const age = now - observedAt;
+  return Number.isFinite(observedAt) && age >= -5000 && age <= 30_000;
 }
 
 async function resourceRecords(endpoint) {
