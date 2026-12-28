@@ -115,7 +115,18 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
   const passwordFile = join(directory, "bootstrap-password");
   const bootstrapPassword = "secure-portal-bootstrap-test-password";
   writeFileSync(passwordFile, bootstrapPassword);
-  const previous = Object.fromEntries(["HANIX_PORTAL_DATABASE_URL", "HANIX_PORTAL_LEGACY_DB", "HANIX_PORTAL_BOOTSTRAP", "HANIX_PORTAL_BOOTSTRAP_PASSWORD_FILE", "HANIX_PORTAL_PORT", "HANIX_PORTAL_OIDC_ISSUER", "HANIX_PORTAL_OIDC_CLIENT_ID", "HANIX_PORTAL_OIDC_REDIRECT_URI", "CREDENTIALS_DIRECTORY"].map((key) => [key, process.env[key]]));
+  const previous = Object.fromEntries(["HANIX_PORTAL_DATABASE_URL", "HANIX_PORTAL_LEGACY_DB", "HANIX_PORTAL_BOOTSTRAP", "HANIX_PORTAL_BOOTSTRAP_PASSWORD_FILE", "HANIX_PORTAL_PORT", "HANIX_PORTAL_OIDC_ISSUER", "HANIX_PORTAL_OIDC_CLIENT_ID", "HANIX_PORTAL_OIDC_REDIRECT_URI", "HANIX_PORTAL_CONTROLLER_URLS", "CREDENTIALS_DIRECTORY"].map((key) => [key, process.env[key]]));
+  const submitted = [];
+  let controllerUnavailable = false;
+  const controller = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+    if (controllerUnavailable) return Response.json({ error: "controller operations are unavailable" }, { status: 503 });
+    if (request.method === "POST" && new URL(request.url).pathname === "/v1/operations/move") {
+      submitted.push(await request.json());
+      return Response.json({ operationId: submitted.at(-1).operationId, state: "queued" }, { status: 202 });
+    }
+    if (new URL(request.url).pathname.startsWith("/v1/operations/")) return Response.json({ state: "moving", reason: "waiting for safe owner release" });
+    return new Response("not found", { status: 404 });
+  } });
   Object.assign(process.env, {
     HANIX_PORTAL_DATABASE_URL: url,
     HANIX_PORTAL_LEGACY_DB: join(directory, "missing-legacy.db"),
@@ -125,6 +136,7 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     HANIX_PORTAL_OIDC_ISSUER: "",
     HANIX_PORTAL_OIDC_CLIENT_ID: "",
     HANIX_PORTAL_OIDC_REDIRECT_URI: "",
+    HANIX_PORTAL_CONTROLLER_URLS: `http://127.0.0.1:${controller.port}`,
     CREDENTIALS_DIRECTORY: "",
   });
   let server;
@@ -137,6 +149,16 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     const adminCookie = adminLogin.headers.get("set-cookie").split(";", 1)[0];
     const adminHeaders = { cookie: adminCookie, "content-type": "application/json" };
     expect((await fetch(`${base}/api/admin/users`, { headers: adminHeaders })).status).toBe(200);
+    expect((await fetch(`${base}/api/admin/operations/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ instanceId: "web", targetNode: "node2", confirmed: true }) })).status).toBe(403);
+    const move = await fetch(`${base}/api/admin/operations/move`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ instanceId: "web", targetNode: "node2", confirmed: true }) });
+    expect(move.status).toBe(202);
+    const operation = await move.json();
+    expect(submitted[0]).toMatchObject({ instanceId: "web", targetNode: "node2", requestedBy: "admin", confirmed: true });
+    expect((await fetch(`${base}/api/admin/operations/${operation.operationId}`, { headers: adminHeaders })).status).toBe(200);
+    expect((await server.portalStore.auditLog()).some((entry) => entry.action === `fleet.application.move.request:${operation.operationId}:web:node2`)).toBe(true);
+    controllerUnavailable = true;
+    expect((await fetch(`${base}/api/admin/operations/move`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ instanceId: "web", targetNode: "node2", confirmed: true }) })).status).toBe(503);
+    controllerUnavailable = false;
 
     const initialGrant = await fetch(`${base}/api/admin/groups`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ name: "project-readers", role: "viewer" }) });
     expect(initialGrant.status).toBe(201);
@@ -156,6 +178,7 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     expect(readerLogin.status).toBe(200);
     const readerCookie = readerLogin.headers.get("set-cookie").split(";", 1)[0];
     const readerHeaders = { cookie: readerCookie, "content-type": "application/json" };
+    expect((await fetch(`${base}/api/admin/operations/${operation.operationId}`, { headers: readerHeaders })).status).toBe(403);
     expect((await (await fetch(`${base}/api/apps`, { headers: readerHeaders })).json()).map((item) => item.name)).toContain("Project board");
     expect((await fetch(`${base}/api/apps/${app.id}/frame`, { headers: readerHeaders, redirect: "manual" })).status).toBe(403);
 
@@ -173,6 +196,7 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     await server.portalStore.database`UPDATE sessions SET expires_at = ${Date.now() - 1} WHERE token = ${readerToken}`;
     expect(await server.portalStore.session(readerToken)).toBeNull();
   } finally {
+    controller.stop();
     if (server) { server.stop(); await server.portalStore.close(); }
     for (const [key, value] of Object.entries(previous)) value === undefined ? delete process.env[key] : process.env[key] = value;
     rmSync(directory, { recursive: true, force: true });

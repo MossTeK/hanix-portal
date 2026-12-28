@@ -1,11 +1,13 @@
 { config, lib, pkgs, ... }:
 let settings = config.services.hanix.hanixapp.hanix-portal;
+    validControllerUrl = value: builtins.match "http://(10\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|127\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|192\\.168\\.[0-9]{1,3}\\.[0-9]{1,3}|172\\.(1[6-9]|2[0-9]|3[01])\\.[0-9]{1,3}\\.[0-9]{1,3}):[0-9]{1,5}" value != null;
 in {
   options.services.hanix.hanixapp.hanix-portal = {
     package = lib.mkOption { type = lib.types.package; default = null; };
     tokenFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = "/run/secrets/hanix-portal-token"; };
     host = lib.mkOption { type = lib.types.str; default = "0.0.0.0"; };
     endpoints = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ "127.0.0.1" ]; };
+    controllerUrls = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; description = "Private controller HTTP endpoints allowed to receive Portal operations; restrict these peers in the fleet firewall."; };
     legacyDatabasePath = lib.mkOption { type = lib.types.str; default = "/srv/hanix/apps/hanix-portal/portal.db"; description = "Read-only SQLite source for the one-time PostgreSQL import."; };
     databaseHost = lib.mkOption { type = lib.types.str; default = "192.168.2.206"; };
     databaseName = lib.mkOption { type = lib.types.str; default = "hanix_portal"; };
@@ -36,6 +38,7 @@ in {
           "HANIX_PORTAL_HOST=${settings.host}"
           "HANIX_PORTAL_PORT=${toString settings.port}"
           "HANIX_PORTAL_ENDPOINTS=${lib.concatStringsSep "," settings.endpoints}"
+          "HANIX_PORTAL_CONTROLLER_URLS=${lib.concatStringsSep "," settings.controllerUrls}"
           "HANIX_PORTAL_LEGACY_DB=${settings.legacyDatabasePath}"
           "HANIX_PORTAL_DATABASE_HOST=${settings.databaseHost}"
           "HANIX_PORTAL_DATABASE_NAME=${settings.databaseName}"
@@ -62,6 +65,7 @@ in {
       { assertion = !settings.enabled || settings.tokenFile != null; message = "enabled HaNix Portal requires its token file"; }
       { assertion = !settings.bootstrap || settings.bootstrapPasswordFile != null; message = "portal bootstrap requires a protected password file"; }
       { assertion = !settings.enabled || settings.databasePasswordFile != null; message = "enabled HaNix Portal requires a PostgreSQL password credential"; }
+      { assertion = builtins.all validControllerUrl settings.controllerUrls; message = "Portal controller URLs must use private IPv4 HTTP endpoints with explicit ports"; }
       { assertion = !settings.enabled || (settings.oidcIssuer == null && settings.oidcClientId == null && settings.oidcRedirectUri == null) || (settings.oidcIssuer != null && settings.oidcClientId != null && settings.oidcRedirectUri != null && settings.oidcSecretFile != null); message = "Portal OIDC requires issuer, client ID, redirect URI, and a protected client-secret file"; }
     ];
   };
