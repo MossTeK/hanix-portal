@@ -331,6 +331,7 @@ async function runTarget(name, baseUrl) {
       await adminLink.click();
       await page.getByRole("heading", { name: "Administration" }).waitFor();
       await page.locator("#users").waitFor();
+      assert.ok(await page.locator(".admin-access-editor summary").count() >= 2, "administrator must be able to edit user roles, group membership, and application grants");
       await page.waitForFunction(() => !document.querySelector("#fleet-overview")?.textContent.includes("Loading current node"));
       await page.waitForFunction(() => !document.querySelector("#fleet-operations")?.textContent.includes("Loading controller operations"));
       const fleet = await page.evaluate(async () => {

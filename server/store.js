@@ -275,7 +275,7 @@ export class PortalStore {
 
   /** Return access groups and their member/app labels. */
   async groups() {
-    return this.database`SELECT groups.id, groups.name, groups.role, COALESCE((SELECT string_agg(users.username, ',') FROM memberships JOIN users ON users.id = memberships.user_id WHERE memberships.group_id = groups.id), '') AS members, COALESCE((SELECT string_agg(apps.name, ',') FROM app_groups JOIN apps ON apps.id = app_groups.app_id WHERE app_groups.group_id = groups.id), '') AS applications FROM groups ORDER BY groups.name`;
+    return this.database`SELECT groups.id, groups.name, groups.role, COALESCE((SELECT string_agg(users.username, ',') FROM memberships JOIN users ON users.id = memberships.user_id WHERE memberships.group_id = groups.id), '') AS members, COALESCE((SELECT string_agg(memberships.user_id::text, ',') FROM memberships WHERE memberships.group_id = groups.id), '') AS "userIds", COALESCE((SELECT string_agg(apps.name, ',') FROM app_groups JOIN apps ON apps.id = app_groups.app_id WHERE app_groups.group_id = groups.id), '') AS applications, COALESCE((SELECT string_agg(app_groups.app_id::text, ',') FROM app_groups WHERE app_groups.group_id = groups.id), '') AS "appIds" FROM groups ORDER BY groups.name`;
   }
 
   /** Add one access group. */
