@@ -22,6 +22,26 @@ the NixOS module. `bun test` exercises a PostgreSQL-backed test database; set
 `HANIX_PORTAL_TEST_ADMIN_URL` to a disposable PostgreSQL administrative URL.
 Tests create and drop uniquely named databases and do not connect to production.
 
+### Browser acceptance suite
+
+Run `bun install --frozen-lockfile` before the browser checks.
+`bun run test:browser` launches a separate Google Chrome process and drives the
+Portal through its public route with Playwright. Set `PORTAL_BASE_URL` to the
+deployed Portal and optionally `PORTAL_STAGING_URL` to an isolated staging
+instance. Set `AKADMIN_EMAIL` and `AKADMIN_PASS` for the Authentik sign-in flow;
+the optional `PORTAL_LOGIN_USERNAME` and `PORTAL_LOGIN_PASSWORD` pair is only
+for isolated local-login test accounts when no Authentik provider is configured;
+set `CHROME_BIN` when Chrome is not at `/run/current-system/sw/bin/google-chrome`.
+Set `PORTAL_BROWSER_MUTATIONS=1` only when `PORTAL_STAGING_URL` points to an
+isolated instance; it creates a uniquely named workspace and embedded app fixture
+there, then deletes both in cleanup. The deployed target remains read-only.
+Results include redacted console and network
+diagnostics, assertion summaries, a sanitized action timing trace, and cropped
+page-heading and masked login screenshots under `test-results/browser/`.
+
+`bun run test:browser:prove-failure` performs an intentional false assertion;
+it must exit nonzero to verify that failures are reported to the caller.
+
 The package expects `HANIX_PORTAL_DATABASE_URL` only for local development. In
 the fleet, the module reads the database password from a protected systemd
 credential and builds the connection string in the Portal process.

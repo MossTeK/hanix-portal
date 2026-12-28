@@ -5,9 +5,14 @@
   "scripts": {
     "build": "bun build web/main.js --outdir dist --minify",
     "start": "bun server/server.js",
-    "test": "bun test"
+    "test": "bun test",
+    "test:browser": "bun tests/browser/acceptance.mjs",
+    "test:browser:prove-failure": "PORTAL_BROWSER_PROVE_FAILURE=1 bun tests/browser/acceptance.mjs"
   },
   "dependencies": {
-    "postgres": "^4.3.0"
+    "postgres": "4.3.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
   }
 }
