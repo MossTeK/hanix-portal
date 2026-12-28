@@ -267,6 +267,10 @@ async function runTarget(name, baseUrl) {
         const state = document.querySelector("#status-live-state")?.textContent || "";
         return !state.includes("Connecting to live telemetry");
       }, null, { timeout: 20_000 });
+      await page.waitForFunction(() => document.querySelector("#infra-cards")?.textContent.includes("etcd quorum"), null, { timeout: 20_000 });
+      const infrastructure = await page.locator("#infra-cards").innerText();
+      assert.match(infrastructure, /agents\s+\d+ reporting/i, "fresh agent observations must be reflected in the infrastructure summary");
+      assert.doesNotMatch(infrastructure, /agents\s+0 reporting/i, "connected node agents must not be reported as absent");
       await page.locator(".page-heading").screenshot({ path: join(output, "status-heading.png") });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator(".page-heading").screenshot({ path: join(output, "status-mobile-heading.png") });
