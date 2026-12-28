@@ -669,7 +669,7 @@ function startShell(user) {
   const setTheme = (light) => {
     document.body.classList.toggle("light", light);
     preferences.theme = light ? "light" : "dark";
-    request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(preferences) });
+    request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(preferences), keepalive: true });
     document.querySelector("#theme").firstChild.textContent = light
       ? "☼ "
       : "◐ ";

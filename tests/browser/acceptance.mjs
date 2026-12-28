@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 
@@ -210,6 +210,17 @@ async function runTarget(name, baseUrl) {
       });
       assert.equal(favicon.status, 200, "the deployed Portal favicon must load");
       assert.match(favicon.contentType || "", /image\/svg\+xml/i);
+      const expectedAssetVersion = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")).version;
+      const assets = await page.evaluate(async () => Promise.all(
+        [...document.querySelectorAll('script[src],link[rel="stylesheet"]')].map(async (asset) => {
+          const url = new URL(asset.src || asset.href);
+          const response = await fetch(url);
+          return { version: url.searchParams.get("v"), status: response.status, cacheControl: response.headers.get("cache-control") };
+        }),
+      ));
+      assert.ok(assets.length >= 2, "the stylesheet and application script must be present");
+      assert.ok(assets.every((asset) => asset.version === expectedAssetVersion), "static asset query versions must match the deployed package version");
+      assert.ok(assets.every((asset) => asset.status === 200 && /no-store/i.test(asset.cacheControl || "")), "assets must load successfully without stale browser caching");
       await page.locator(".page-heading").screenshot({ path: join(output, "home-heading.png") });
       authenticated = true;
     });
@@ -331,6 +342,7 @@ async function runTarget(name, baseUrl) {
       await adminLink.click();
       await page.getByRole("heading", { name: "Administration" }).waitFor();
       await page.locator("#users").waitFor();
+      await page.waitForFunction(() => document.querySelectorAll(".admin-access-editor summary").length >= 2, null, { timeout: 20_000 });
       assert.ok(await page.locator(".admin-access-editor summary").count() >= 2, "administrator must be able to edit user roles, group membership, and application grants");
       await page.waitForFunction(() => !document.querySelector("#fleet-overview")?.textContent.includes("Loading current node"));
       await page.waitForFunction(() => !document.querySelector("#fleet-operations")?.textContent.includes("Loading controller operations"));
