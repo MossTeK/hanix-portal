@@ -179,6 +179,12 @@ async function runTarget(name, baseUrl) {
       diagnostics.authMethod = authMethod;
       await page.getByRole("heading", { name: "Home" }).waitFor();
       assert.equal(await page.locator("nav[aria-label='Primary navigation']").isVisible(), true);
+      const favicon = await page.evaluate(async () => {
+        const response = await fetch("/favicon.svg");
+        return { status: response.status, contentType: response.headers.get("content-type") };
+      });
+      assert.equal(favicon.status, 200, "the deployed Portal favicon must load");
+      assert.match(favicon.contentType || "", /image\/svg\+xml/i);
       await page.locator(".page-heading").screenshot({ path: join(output, "home-heading.png") });
       authenticated = true;
     });

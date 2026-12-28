@@ -24,7 +24,7 @@
         installPhase = ''
           mkdir -p $out/lib/hanix-portal/dist $out/bin
           cp -r dist $out/lib/hanix-portal/
-          cp web/index.html web/theme.css $out/lib/hanix-portal/dist/
+          cp web/index.html web/theme.css web/favicon.svg $out/lib/hanix-portal/dist/
           cat > $out/bin/hanix-portal <<EOF
           #!${pkgs.bash}/bin/bash
           exec ${pkgs.bun}/bin/bun $out/lib/hanix-portal/dist/server.js "\$@"
