@@ -1,0 +1,361 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+
+if (process.env.PORTAL_BROWSER_PROVE_FAILURE === "1") {
+  assert.equal("deliberately-broken", "expected", "intentional broken test must exit nonzero");
+}
+
+const targets = [
+  ["deployed", process.env.PORTAL_BASE_URL],
+  ["staging", process.env.PORTAL_STAGING_URL],
+].filter(([, url]) => Boolean(url));
+const resultsRoot = process.env.PORTAL_BROWSER_RESULTS_DIR || "test-results/browser";
+const stagingMutationsEnabled = process.env.PORTAL_BROWSER_MUTATIONS === "1";
+if (stagingMutationsEnabled && process.env.PORTAL_BASE_URL && process.env.PORTAL_STAGING_URL
+  && new URL(process.env.PORTAL_BASE_URL).origin === new URL(process.env.PORTAL_STAGING_URL).origin) {
+  throw new Error("Staging mutations require PORTAL_STAGING_URL to use a different origin from PORTAL_BASE_URL.");
+}
+const suppliedSecrets = [process.env.AKADMIN_EMAIL, process.env.AKADMIN_PASS, process.env.PORTAL_LOGIN_PASSWORD].filter(Boolean);
+const redact = (value) => {
+  let safe = String(value ?? "");
+  for (const secret of suppliedSecrets) safe = safe.replaceAll(secret, "[redacted]");
+  return safe
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]")
+    .replace(/https?:\/\/[^\s"')]+/g, (raw) => {
+      try {
+        const url = new URL(raw);
+        return `${url.origin}${url.pathname}`;
+      } catch {
+        return "[redacted-url]";
+      }
+    })
+    .slice(0, 500);
+};
+
+if (!targets.length) throw new Error("Set PORTAL_BASE_URL and optionally PORTAL_STAGING_URL.");
+if (!process.env.AKADMIN_EMAIL || !process.env.AKADMIN_PASS) {
+  throw new Error("Set AKADMIN_EMAIL and AKADMIN_PASS for the Authentik browser login.");
+}
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN || "/run/current-system/sw/bin/google-chrome",
+  headless: true,
+  args: ["--no-sandbox"],
+});
+const allResults = [];
+let fatalError;
+
+async function submitForm(page) {
+  const submit = page.getByRole("button", { name: /^(sign in|continue|log in|login)$/i }).first();
+  if (await submit.count()) await submit.click();
+  else await page.keyboard.press("Enter");
+}
+
+async function authenticate(page, baseUrl, loginScreenshot) {
+  const providerRequest = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/providers",
+    { timeout: 3_000 },
+  ).catch(() => null);
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
+  await providerRequest;
+  await page.screenshot({ path: loginScreenshot, mask: await page.locator("input").all() });
+  let authMethod = "existing-session";
+  let providerSelected = false;
+  let lastSubmittedStep;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (await page.locator('nav[aria-label="Primary navigation"]').count()) return authMethod;
+
+    const provider = page.locator(".provider-login a").first();
+    if (!providerSelected && await provider.count()) {
+      await provider.click();
+      providerSelected = true;
+      authMethod = "authentik";
+      await page.waitForTimeout(500);
+      continue;
+    }
+
+    const password = page.locator('input[type="password"]').first();
+    if (await password.count()) {
+      const isLocalPortalForm = (await page.locator("#login-form").count()) > 0
+        || (await page.getByRole("button", { name: /password reset token/i }).count()) > 0;
+      if (lastSubmittedStep === "password") break;
+      const localPassword = process.env.PORTAL_LOGIN_PASSWORD;
+      if (isLocalPortalForm && !providerSelected && (!localPassword || !process.env.PORTAL_LOGIN_USERNAME)) break;
+      const identity = page.locator(
+        'input[type="email"], input[name="uidField"], input[name="username"], input[name="email"]',
+      ).first();
+      if (await identity.count() && await identity.isVisible()) {
+        const current = await identity.inputValue().catch(() => "");
+        if (!current) {
+          if (isLocalPortalForm && !providerSelected) {
+            authMethod = "local";
+            await identity.fill(process.env.PORTAL_LOGIN_USERNAME);
+          } else await identity.fill(process.env.AKADMIN_EMAIL);
+        }
+      }
+      if (!(await password.inputValue().catch(() => ""))) {
+        await password.fill(isLocalPortalForm && !providerSelected ? localPassword || "" : process.env.AKADMIN_PASS);
+      }
+      await submitForm(page);
+      lastSubmittedStep = "password";
+      await page.waitForTimeout(900);
+      continue;
+    }
+
+    const identityOnly = page.locator(
+      'input[type="email"], input[name="uidField"], input[name="username"], input[name="email"]',
+    ).first();
+    if (await identityOnly.count() && await identityOnly.isVisible()) {
+      if (lastSubmittedStep === "identity") break;
+      await identityOnly.fill(process.env.AKADMIN_EMAIL);
+      await submitForm(page);
+      lastSubmittedStep = "identity";
+      await page.waitForTimeout(500);
+      continue;
+    }
+    await page.waitForTimeout(500);
+  }
+  if (!(await page.locator('nav[aria-label="Primary navigation"]').count())) {
+    const context = await page.evaluate(() => ({
+      page: `${location.origin}${location.pathname}`,
+      title: document.title,
+      headings: [...document.querySelectorAll("h1,h2")].map((item) => item.textContent.trim()).slice(0, 8),
+      inputs: [...document.querySelectorAll("input")].map((item) => ({ name: item.name, type: item.type, autocomplete: item.autocomplete })),
+      buttons: [...document.querySelectorAll("button")].map((item) => item.textContent.trim()).filter(Boolean).slice(0, 10),
+    }));
+    throw new Error(`Portal login did not reach the authenticated shell: ${JSON.stringify(context)}`);
+  }
+  return authMethod;
+}
+
+async function runTarget(name, baseUrl) {
+  const url = new URL(baseUrl);
+  const output = join(resultsRoot, name);
+  await mkdir(output, { recursive: true });
+  const diagnostics = { target: url.origin, checks: [], trace: [], consoleErrors: [], failedRequests: [], httpErrors: [] };
+  const page = await browser.newPage({ viewport: { width: 1365, height: 900 } });
+  let authenticated = false;
+  const check = async (label, fn) => {
+    if (!authenticated && !["Portal login reaches usable Home", "Authentik provider login"].includes(label)) {
+      diagnostics.checks.push({ name: label, passed: null, skipped: "login did not establish a session" });
+      return false;
+    }
+    const started = Date.now();
+    try {
+      await fn();
+      diagnostics.checks.push({ name: label, passed: true });
+      diagnostics.trace.push({ action: label, result: "passed", durationMs: Date.now() - started });
+    } catch (error) {
+      diagnostics.checks.push({ name: label, passed: false, error: redact(error.message) });
+      diagnostics.trace.push({ action: label, result: "failed", durationMs: Date.now() - started });
+      fatalError ||= error;
+      return false;
+    }
+  };
+  page.on("console", (message) => {
+    if (message.type() === "error") diagnostics.consoleErrors.push(redact(message.text()));
+  });
+  page.on("requestfailed", (request) => {
+    const failedUrl = new URL(request.url());
+    diagnostics.failedRequests.push({ method: request.method(), path: failedUrl.pathname, error: redact(request.failure()?.errorText) });
+  });
+  page.on("response", (response) => {
+    if (response.status() >= 400) {
+      const failedUrl = new URL(response.url());
+      diagnostics.httpErrors.push({ method: response.request().method(), path: failedUrl.pathname, status: response.status() });
+    }
+  });
+
+  let temporaryWorkspace;
+  let temporaryAppId;
+  try {
+    let authMethod = "unknown";
+    await check("Portal login reaches usable Home", async () => {
+      authMethod = await authenticate(page, baseUrl, join(output, "login-screen.png"));
+      diagnostics.authMethod = authMethod;
+      await page.getByRole("heading", { name: "Home" }).waitFor();
+      assert.equal(await page.locator("nav[aria-label='Primary navigation']").isVisible(), true);
+      await page.locator(".page-heading").screenshot({ path: join(output, "home-heading.png") });
+      authenticated = true;
+    });
+    await check("Authentik provider login", async () => {
+      if (name === "staging") assert.ok(["authentik", "local"].includes(authMethod));
+      else assert.equal(authMethod, "authentik", "the deployed Portal must expose and complete Authentik sign-in");
+    });
+
+    await check("authorized application directory and denied application route", async () => {
+      if (name === "staging" && stagingMutationsEnabled) {
+        const fixtureName = `browser-fixture-${Date.now()}`;
+        const created = await page.evaluate(async (name) => {
+          const response = await fetch("/api/admin/apps", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name, description: "Temporary browser acceptance fixture", url: "https://example.com/", source: "custom", mode: "embedded", icon: "grid", monitor: false }),
+          });
+          return response.status;
+        }, fixtureName);
+        assert.equal(created, 201, "isolated staging must accept its temporary embedded app fixture");
+        const fixture = await page.evaluate(async (name) => {
+          const response = await fetch("/api/apps");
+          const items = response.ok ? await response.json() : [];
+          return items.find((item) => item.name === name)?.id ?? null;
+        }, fixtureName);
+        assert.ok(fixture, "temporary staging app must appear in the authorized directory");
+        temporaryAppId = fixture;
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForSelector('nav[aria-label="Primary navigation"]');
+      }
+      const apps = await page.evaluate(async () => {
+        const response = await fetch("/api/apps");
+        return { status: response.status, items: response.ok ? await response.json() : [] };
+      });
+      assert.equal(apps.status, 200);
+      assert.ok(Array.isArray(apps.items));
+      await page.locator("#home-apps-toggle").click();
+      await page.waitForFunction(() => document.querySelector("#home-app-list")?.hidden === false);
+      assert.equal(await page.locator("#home-app-list button").count(), apps.items.length);
+      const denied = await page.evaluate(async () => {
+        const response = await fetch("/api/apps/2147483647/frame", { redirect: "manual" });
+        return response.status;
+      });
+      assert.equal(denied, 403);
+      const embeddedIndex = apps.items.findIndex((item) => item.mode === "embedded");
+      assert.notEqual(embeddedIndex, -1, "a registered embedded app is required for the navigation check");
+      const embedded = apps.items[embeddedIndex];
+      await page.locator("#home-app-list button").nth(embeddedIndex).click();
+      await page.locator(`#apps iframe[data-app-id="${embedded.id}"]`).waitFor({ state: "visible", timeout: 20_000 });
+      const recentCacheUpdated = await page.evaluate(async (id) => {
+        const identity = await (await fetch("/api/me")).json();
+        const recent = JSON.parse(localStorage.getItem(`hanix-recent-apps:${identity.username}`) || "[]");
+        return recent.some((item) => String(item.id) === String(id));
+      }, embedded.id);
+      assert.equal(recentCacheUpdated, true, "opening an authorized app must update the recent-app cache");
+      await page.locator('button[data-view="home"]').click();
+    });
+
+    await check("live status and responsive layout", async () => {
+      await page.getByRole("button", { name: /Cluster status/ }).click();
+      await page.getByRole("heading", { name: "Cluster status" }).waitFor();
+      await page.waitForFunction(() => {
+        const state = document.querySelector("#status-live-state")?.textContent || "";
+        return !state.includes("Connecting to live telemetry");
+      }, null, { timeout: 20_000 });
+      await page.locator(".page-heading").screenshot({ path: join(output, "status-heading.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".page-heading").screenshot({ path: join(output, "status-mobile-heading.png") });
+      const overflow = await page.evaluate(() => ({
+        fits: document.documentElement.scrollWidth <= window.innerWidth,
+        elements: [...document.querySelectorAll("body *")]
+          .map((element) => ({ tag: element.tagName.toLowerCase(), id: element.id, className: String(element.className || "").slice(0, 80), right: Math.round(element.getBoundingClientRect().right) }))
+          .filter((element) => element.right > window.innerWidth + 1)
+          .slice(0, 8),
+      }));
+      assert.equal(overflow.fits, true, `mobile viewport overflow: ${JSON.stringify(overflow.elements)}`);
+      assert.equal(await page.getByRole("heading", { name: "Cluster status" }).isVisible(), true);
+      await page.setViewportSize({ width: 1365, height: 900 });
+    });
+
+    await check("admin state and safe validation failure", async () => {
+      const adminLink = page.getByRole("button", { name: /Administration/ });
+      assert.equal(await adminLink.count(), 1, "Authentik administrator must receive the admin navigation");
+      await adminLink.click();
+      await page.getByRole("heading", { name: "Administration" }).waitFor();
+      await page.locator("#users").waitFor();
+      const rejected = await page.evaluate(async () => {
+        const response = await fetch("/api/admin/apps", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        return response.status;
+      });
+      assert.equal(rejected, 400, "invalid admin input must fail without creating an application");
+      await page.locator(".page-heading").screenshot({ path: join(output, "admin-heading.png") });
+    });
+
+    await check("session preference persists and restores", async () => {
+      const wasLight = await page.evaluate(() => document.body.classList.contains("light"));
+      await page.getByRole("button", { name: "Toggle theme" }).click();
+      await page.waitForFunction((expected) => document.body.classList.contains("light") !== expected, wasLight);
+      const changed = await page.evaluate(() => document.body.classList.contains("light"));
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForSelector('nav[aria-label="Primary navigation"]');
+      assert.equal(await page.evaluate(() => document.body.classList.contains("light")), changed);
+      await page.getByRole("button", { name: "Toggle theme" }).click();
+      await page.waitForFunction((expected) => document.body.classList.contains("light") === expected, wasLight);
+    });
+
+    if (name === "staging" && stagingMutationsEnabled) {
+      await check("workspace creation persists and is cleaned up", async () => {
+        temporaryWorkspace = `browser-check-${Date.now()}`;
+        await page.getByRole("button", { name: "Workspaces" }).click();
+        page.once("dialog", (dialog) => dialog.accept(temporaryWorkspace));
+        await page.getByRole("button", { name: "New workspace" }).click();
+        await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForSelector('nav[aria-label="Primary navigation"]');
+        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
+        await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+      });
+    } else {
+      diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation runs only on isolated staging with PORTAL_BROWSER_MUTATIONS=1" });
+    }
+
+    await check("telemetry failure is shown honestly", async () => {
+      await page.route("**/api/status", (route) => route.fulfill({ status: 503, body: "{}", contentType: "application/json" }));
+      await page.getByRole("button", { name: /Cluster status/ }).click();
+      await page.getByText("Telemetry unavailable; retaining the last observation and retrying.").waitFor();
+      await page.unroute("**/api/status");
+      await page.locator('button[data-view="home"]').click();
+    });
+
+  } catch (error) {
+    fatalError = error;
+  } finally {
+    if (temporaryWorkspace) {
+      try {
+        await page.evaluate(async (name) => {
+          const response = await fetch("/api/workspaces");
+          if (!response.ok) return;
+          const state = await response.json();
+          const item = state.workspaces.find((workspace) => workspace.name === name);
+          if (item) await fetch(`/api/workspaces/${item.id}`, { method: "DELETE" });
+        }, temporaryWorkspace);
+      } catch (error) {
+        diagnostics.cleanupError = redact(error.message);
+        fatalError ||= error;
+      }
+    }
+    if (temporaryAppId) {
+      try {
+        await page.evaluate(async (id) => {
+          await fetch(`/api/admin/apps/${id}`, { method: "DELETE" });
+        }, temporaryAppId);
+      } catch (error) {
+        diagnostics.cleanupError = redact(error.message);
+        fatalError ||= error;
+      }
+    }
+    await page.close();
+    await writeFile(join(output, "diagnostics.json"), `${JSON.stringify(diagnostics, null, 2)}\n`, { mode: 0o600 });
+    await writeFile(join(output, "trace.json"), `${JSON.stringify(diagnostics.trace, null, 2)}\n`, { mode: 0o600 });
+    allResults.push({
+      target: name,
+      checks: diagnostics.checks.length,
+      passed: diagnostics.checks.filter((item) => item.passed === true).length,
+      failed: diagnostics.checks.filter((item) => item.passed === false && !item.skipped).length,
+      skipped: diagnostics.checks.filter((item) => Boolean(item.skipped)).length,
+    });
+  }
+}
+
+try {
+  for (const [name, baseUrl] of targets) await runTarget(name, baseUrl);
+} finally {
+  await browser.close();
+}
+
+console.log(JSON.stringify({ targets: allResults, artifacts: resultsRoot }));
+if (fatalError) throw fatalError;

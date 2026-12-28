@@ -5,11 +5,16 @@
     "": {
       "name": "hanix-portal",
       "dependencies": {
-        "postgres": "^4.3.0",
+        "postgres": "4.3.0",
+      },
+      "devDependencies": {
+        "playwright-core": "^1.66.1",
       },
     },
   },
   "packages": {
+    "playwright-core": ["playwright-core@1.66.1", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg=="],
+
     "postgres": ["postgres@4.3.0", "", {}, "sha512-szNqTXEd4J7oYteLv420B2uDz1dVciUuS15aLjiJUdLma3vRpgxXJgX6cbYiAK8BfLmSwhhdnqe8xgC5Dsuy2w=="],
   }
 }
