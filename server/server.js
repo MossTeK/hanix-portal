@@ -82,6 +82,14 @@ export function isFreshAgentObservation(resource, now = Date.now()) {
   return Number.isFinite(observedAt) && age >= -5000 && age <= 30_000;
 }
 
+/** Return the MIME type required for each supported Portal asset. */
+export function staticAssetContentType(asset) {
+  if (asset.endsWith(".js")) return "text/javascript";
+  if (asset.endsWith(".css")) return "text/css";
+  if (asset.endsWith(".svg")) return "image/svg+xml";
+  return "text/html";
+}
+
 async function resourceRecords(endpoint) {
   try {
     const prefix = btoa("/hanix/v1/nodes/");
@@ -451,8 +459,7 @@ export async function createServer() {
       const asset = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
       try {
         const file = await readFile(join(root.pathname, asset));
-        const type = asset.endsWith(".js") ? "text/javascript" : asset.endsWith(".css") ? "text/css" : "text/html";
-        return new Response(file, { headers: { "content-type": type, "cache-control": "no-store, max-age=0" } });
+        return new Response(file, { headers: { "content-type": staticAssetContentType(asset), "cache-control": "no-store, max-age=0" } });
       } catch {
         return new Response("Not found", { status: 404 });
       }

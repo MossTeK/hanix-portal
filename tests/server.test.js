@@ -3,7 +3,7 @@ import postgres from "postgres";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, isFreshAgentObservation, parseNodeRecords } from "../server/server.js";
+import { createServer, isFreshAgentObservation, parseNodeRecords, staticAssetContentType } from "../server/server.js";
 import { IdentityStore } from "../server/auth.js";
 import { PortalStore } from "../server/store.js";
 import { validatePublicUrl } from "../server/widgets.js";
@@ -47,6 +47,10 @@ test("uses the wall-clock agent observation timestamp for node freshness", () =>
   expect(isFreshAgentObservation({ observedAt: 1234, observedAtIso: new Date(now - 10_000).toISOString() }, now)).toBe(true);
   expect(isFreshAgentObservation({ observedAt: 1234, observedAtIso: new Date(now - 31_000).toISOString() }, now)).toBe(false);
   expect(isFreshAgentObservation({ observedAt: 1234, observedAtIso: "invalid" }, now)).toBe(false);
+});
+
+test("serves the Portal SVG icon with its image MIME type", () => {
+  expect(staticAssetContentType("favicon.svg")).toBe("image/svg+xml");
 });
 
 test("blocks non-HTTPS and local widget sources", async () => {
