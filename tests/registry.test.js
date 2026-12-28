@@ -7,11 +7,14 @@ test("discovers generic enabled apps and applies persistent registry ACLs", asyn
       applications: [
         { instanceId: "ready-app", web: { enable: true, serveVip: true, domain: "ready.example.test" } },
         { instanceId: "failed-app", web: { enable: true, serveVip: true, domain: "failed.example.test" } },
+        { instanceId: "stale-app", web: { enable: false, serveVip: false } },
       ],
     },
     "/hanix/v1/assignments/ready-app": { node_id: "slave-a", session_id: "session-a", generation: 8, specDigest: "digest-a", desiredState: "running" },
-    "/hanix/v1/nodes/slave-a/apps/ready-app": { status: "healthy", ready: true, sessionId: "session-a", generation: 8, specDigest: "digest-a" },
-    "/hanix/v1/apps/failed-app/status": { state: "blocked", reason: "no eligible node" },
+    "/hanix/v1/nodes/slave-a/apps/ready-app": { status: "healthy", ready: true, sessionId: "session-a", generation: 8, specDigest: "digest-a", observedAt: Date.now() / 1000 },
+    "/hanix/v1/apps/failed-app/status": { state: "blocked", reason: "no eligible node", observedAt: Date.now() / 1000 },
+    "/hanix/v1/assignments/stale-app": { node_id: "slave-a", session_id: "old-session", generation: 4, specDigest: "digest-stale", desiredState: "running" },
+    "/hanix/v1/nodes/slave-a/apps/stale-app": { status: "healthy", ready: true, sessionId: "old-session", generation: 4, specDigest: "digest-stale", observedAt: Date.now() / 1000 - 120 },
     "/hanix/v1/routes/current": { routes: [{ instanceId: "ready-app", nodeId: "slave-a", generation: 8, specDigest: "digest-a", expiresAt: Date.now() / 1000 + 60 }] },
   };
   const server = Bun.serve({
@@ -26,6 +29,7 @@ test("discovers generic enabled apps and applies persistent registry ACLs", asyn
   expect(admin.map((app) => [app.name, app.health])).toEqual([
     ["ready-app", "healthy"],
     ["failed-app", "blocked"],
+    ["stale-app", "unknown"],
   ]);
   expect(admin[0].nodeId).toBe("slave-a");
 
@@ -52,7 +56,7 @@ test("accepts healthy non-web apps without an ingress route", async () => {
       applications: [{ instanceId: "postgresql", web: { enable: false, serveVip: false } }],
     },
     "/hanix/v1/assignments/postgresql": { node_id: "node2", session_id: "session-db", generation: 56, specDigest: "digest-db", desiredState: "running" },
-    "/hanix/v1/nodes/node2/apps/postgresql": { status: "healthy", ready: true, sessionId: "session-db", generation: 56, specDigest: "digest-db" },
+    "/hanix/v1/nodes/node2/apps/postgresql": { status: "healthy", ready: true, sessionId: "session-db", generation: 56, specDigest: "digest-db", observedAt: Date.now() / 1000 },
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",

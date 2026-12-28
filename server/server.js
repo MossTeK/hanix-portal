@@ -14,6 +14,18 @@ function randomValue() {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
+function isPrivateControllerUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" || !url.port || url.pathname !== "/" || url.search || url.hash || url.username || url.password) return false;
+    const octets = url.hostname.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+    return octets[0] === 10 || octets[0] === 127 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31);
+  } catch {
+    return false;
+  }
+}
+
 function record(snapshot) {
   const measured = (snapshot.nodes || []).filter((node) => Number.isFinite(node.cpuPercent));
   const average = (key) => {
@@ -40,11 +52,22 @@ async function snapshot() {
         const etcd = await response.json();
         const members = etcd.members ?? [];
         const observed = members.flatMap((member) => [...(member.clientURLs ?? []), ...(member.peerURLs ?? [])]);
+        const memberStatuses = await Promise.all(endpoints.map(async (host) => {
+          try {
+            const status = await fetch(`http://${host}:2379/v3/maintenance/status`, { signal: AbortSignal.timeout(1500), method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+            return status.ok ? { host, ...(await status.json()) } : null;
+          } catch { return null; }
+        }));
+        const healthyStatuses = memberStatuses.filter((status) => status?.header?.cluster_id === etcd.header?.cluster_id && status?.leader && status.leader !== "0");
+        const quorum = members.length > 0 && healthyStatuses.length >= Math.floor(members.length / 2) + 1 && new Set(healthyStatuses.map((status) => status.leader)).size === 1;
+        etcd.health = { observedMembers: healthyStatuses.length, requiredMembers: members.length ? Math.floor(members.length / 2) + 1 : null, quorum: members.length ? quorum : null };
         const resources = await resourceRecords(endpoint);
         const liveNodes = nodes.map((node) => {
           const resource = resources.get(node.endpoint) ?? {};
           const online = observed.some((url) => url.includes(node.endpoint));
-          return { ...node, ...resource, state: online ? "available" : node.state, source: online ? "etcd" : "unobserved" };
+          const agentAge = Date.now() / 1000 - resource.observedAt;
+          const agentFresh = Number.isFinite(resource.observedAt) && agentAge >= -5 && agentAge <= 30;
+          return { ...node, ...resource, state: online && agentFresh ? "available" : "unknown", source: online && agentFresh ? "etcd and fresh agent report" : online ? "etcd membership only; node report stale or missing" : "unobserved" };
         });
         return record({ state: "available", nodes: liveNodes, etcd });
       }
@@ -76,9 +99,9 @@ export function parseNodeRecords(payload) {
     const value = JSON.parse(atob(item.value ?? ""));
     const nodeId = key.split("/")[4];
     const current = records.get(nodeId) ?? {};
-    if (key.endsWith("/resources")) records.set(nodeId, { ...current, ...value });
-    else if (appMatch) records.set(nodeId, { ...current, applications: { ...current.applications, [appMatch[1]]: value } });
-    else records.set(nodeId, { ...current, units: { ...current.units, [unitMatch[1]]: value } });
+    if (key.endsWith("/resources")) records.set(nodeId, { ...current, nodeId, ...value });
+    else if (appMatch) records.set(nodeId, { ...current, nodeId, applications: { ...current.applications, [appMatch[1]]: value } });
+    else records.set(nodeId, { ...current, nodeId, units: { ...current.units, [unitMatch[1]]: value } });
   }
   return new Map([...records.values()].filter((value) => value.address).map((value) => [value.address, value]));
 }
@@ -113,8 +136,14 @@ export async function registryApps(
         const domain = app.web?.domain;
         const requiresRoute = app.web?.enable === true && app.web?.serveVip === true;
         const route = (records.get("/hanix/v1/routes/current")?.routes ?? []).find((entry) => entry.instanceId === app.instanceId);
+        const observedAt = observed?.observedAt ?? status?.observedAt ?? null;
+        const observedAge = Date.now() / 1000 - observedAt;
+        const statusAge = Date.now() / 1000 - status?.observedAt;
+        const freshObserved = Number.isFinite(observed?.observedAt) && observedAge >= -5 && observedAge <= 30;
+        const freshStatus = Number.isFinite(status?.observedAt) && statusAge >= -5 && statusAge <= 30;
         const ready = Boolean(
           (!requiresRoute || route) && assignment?.desiredState === "running" &&
+          freshObserved &&
           observed?.status === "healthy" && observed?.ready &&
           (!requiresRoute || (
             route.generation === assignment.generation &&
@@ -137,10 +166,13 @@ export async function registryApps(
           source: "hanix-registry",
           enabled: true,
           registryManaged: true,
-          health: ready ? "healthy" : status?.state ?? observed?.status ?? "unknown",
+          health: ready ? "healthy" : freshStatus ? status?.state ?? "unknown" : freshObserved ? observed?.status ?? "unknown" : "unknown",
           nodeId: assignment?.node_id ?? null,
           generation: assignment?.generation ?? null,
+          observedAt,
           ready,
+          routeRequired: requiresRoute,
+          eligibleNodes: administrator && Array.isArray(app.eligibleNodes) ? app.eligibleNodes : [],
         };
       }).filter(Boolean);
     } catch {}
@@ -150,6 +182,10 @@ export async function registryApps(
 
 /** Create the Bun HTTP application. */
 export async function createServer() {
+  const controllerUrls = (process.env.HANIX_PORTAL_CONTROLLER_URLS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(isPrivateControllerUrl);
   const passwordFile = process.env.HANIX_PORTAL_DATABASE_PASSWORD_FILE
     ?? (process.env.CREDENTIALS_DIRECTORY ? `${process.env.CREDENTIALS_DIRECTORY}/hanix-portal-db-password` : null);
   const databaseUrl = process.env.HANIX_PORTAL_DATABASE_URL ?? await (async () => {
@@ -367,7 +403,40 @@ export async function createServer() {
       if (url.pathname === "/api/admin/fleet" && request.method === "GET") {
         if (!session || session.role !== "administrator" || session.must_change) return Response.json({ error: "forbidden" }, { status: 403 });
         const current = await snapshot();
-        return Response.json({ groups: [{ name: "cluster", nodes: current.nodes }], nodes: current.nodes, members: current.etcd?.members ?? [], mutation: "read-only: fleet topology changes require the private fleet workflow" });
+        return Response.json({ groups: [{ name: "cluster", nodes: current.nodes }], nodes: current.nodes, members: current.etcd?.members ?? [], etcdHealth: current.etcd?.health ?? null, mutation: "fleet topology changes require the private fleet workflow" });
+      }
+      if (url.pathname === "/api/admin/operations/move" && request.method === "POST") {
+        if (!session || session.role !== "administrator" || session.must_change) return Response.json({ error: "forbidden" }, { status: 403 });
+        let body;
+        try { body = await request.json(); } catch { return Response.json({ error: "invalid request" }, { status: 400 }); }
+        if (!body || typeof body.instanceId !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(body.instanceId) || typeof body.targetNode !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(body.targetNode) || body.confirmed !== true) return Response.json({ error: "application, eligible target, and explicit confirmation are required" }, { status: 400 });
+        if (!controllerUrls.length) return Response.json({ error: "private controller operations are not configured" }, { status: 503 });
+        const operationId = crypto.randomUUID();
+        let result;
+        for (const base of controllerUrls) {
+          try {
+            const response = await fetch(`${base}/v1/operations/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operationId, instanceId: body.instanceId, targetNode: body.targetNode, requestedBy: session.username, confirmed: true }), signal: AbortSignal.timeout(2500) });
+            const value = await response.json().catch(() => ({ error: "controller returned an invalid response" }));
+            if (response.status >= 500) continue;
+            if (response.ok) await identity.audit(session.username, `fleet.application.move.request:${operationId}:${body.instanceId}:${body.targetNode}`);
+            return Response.json(value, { status: response.status });
+          } catch {}
+        }
+        return Response.json({ error: "controller operations are unavailable" }, { status: 503 });
+      }
+      const operationMatch = url.pathname.match(/^\/api\/admin\/operations\/([0-9a-f-]{36})$/);
+      if (operationMatch && request.method === "GET") {
+        if (!session || session.role !== "administrator" || session.must_change) return Response.json({ error: "forbidden" }, { status: 403 });
+        if (!controllerUrls.length) return Response.json({ error: "private controller operations are not configured" }, { status: 503 });
+        for (const base of controllerUrls) {
+          try {
+            const response = await fetch(`${base}/v1/operations/${operationMatch[1]}`, { signal: AbortSignal.timeout(2500) });
+            const value = await response.json().catch(() => ({ error: "controller returned an invalid response" }));
+            if (response.status >= 500) continue;
+            return Response.json(value, { status: response.status });
+          } catch {}
+        }
+        return Response.json({ error: "controller operations are unavailable" }, { status: 503 });
       }
       if (url.pathname === "/api/admin/providers" && request.method === "POST") {
         if (!session || session.role !== "administrator" || session.must_change) return Response.json({ error: "forbidden" }, { status: 403 });

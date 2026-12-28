@@ -103,7 +103,7 @@ function startShell(user) {
         name === "status"
         ? `<div class="page-heading"><p class="eyebrow">OPERATIONS</p><h1>Cluster status</h1><p id="status-live-state" class="muted">Connecting to live telemetry…</p></div><div class="card"><p class="eyebrow">NODES</p><div id="status-cards" class="status-grid" aria-live="polite">Loading…</div></div><div class="card"><p class="eyebrow">INFRASTRUCTURE</p><div id="infra-cards" class="status-grid" aria-live="polite">Loading…</div></div><div class="card"><p class="eyebrow">APPLICATIONS</p><div id="app-status-cards" class="status-grid" aria-live="polite">Loading…</div></div><div id="snapshot" hidden aria-live="polite"></div>`
         : name === "admin"
-          ? `<div class="page-heading"><p class="eyebrow">CONTROL</p><h1>Administration</h1></div><div class="card admin-card"><p class="eyebrow">USER ADMINISTRATION</p><h2>Create user</h2><form id="user-form"><label>Username<input name="username" required></label><label>Temporary password<input name="password" type="password" minlength="12" required></label><label>Role<select name="role"><option>viewer</option><option>operator</option><option>administrator</option></select></label><button>Create user</button></form><p class="eyebrow">APPLICATION DIRECTORY</p><h2>Register application</h2><form id="app-form"><label>Name<input name="name" required></label><label>Description<input name="description"></label><label>URL<input name="url" type="url" required></label><label>Source<select name="source"><option value="custom">Custom URL</option><option value="hanix-registry">HaNix registry</option><option value="kubernetes">Kubernetes endpoint</option></select></label><label>Mode<select name="mode"><option value="embedded">Embedded</option><option value="external">External link</option></select></label><label>Icon<input name="icon" value="grid"></label><label><input name="monitor" type="checkbox"> Monitor availability</label><button>Save application</button></form><h2>Access group</h2><form id="group-form"><label>Name<input name="name" required></label><label>Role<select name="role"><option>viewer</option><option>operator</option><option>administrator</option></select></label><button>Save group</button></form><p id="admin-feedback" class="muted" role="status"></p><h2>Users</h2><pre id="users">Loading…</pre><h2>Groups</h2><pre id="groups">Loading…</pre><h2>Applications</h2><pre id="admin-apps">Loading…</pre><h2>Audit log</h2><pre id="audit">Loading…</pre></div>`
+          ? `<div class="page-heading"><p class="eyebrow">CONTROL</p><h1>Administration</h1></div><div class="card admin-card"><p class="eyebrow">LIVE FLEET</p><section id="fleet-overview" aria-live="polite">Loading current node and service observations…</section><h2>Application placement</h2><section id="fleet-operations" aria-live="polite">Loading controller operations…</section><p class="eyebrow">USER ADMINISTRATION</p><h2>Create user</h2><form id="user-form"><label>Username<input name="username" required></label><label>Temporary password<input name="password" type="password" minlength="12" required></label><label>Role<select name="role"><option>viewer</option><option>operator</option><option>administrator</option></select></label><button>Create user</button></form><p class="eyebrow">APPLICATION DIRECTORY</p><h2>Register application</h2><form id="app-form"><label>Name<input name="name" required></label><label>Description<input name="description"></label><label>URL<input name="url" type="url" required></label><label>Source<select name="source"><option value="custom">Custom URL</option><option value="hanix-registry">HaNix registry</option><option value="kubernetes">Kubernetes endpoint</option></select></label><label>Mode<select name="mode"><option value="embedded">Embedded</option><option value="external">External link</option></select></label><label>Icon<input name="icon" value="grid"></label><label><input name="monitor" type="checkbox"> Monitor availability</label><button>Save application</button></form><h2>Access group</h2><form id="group-form"><label>Name<input name="name" required></label><label>Role<select name="role"><option>viewer</option><option>operator</option><option>administrator</option></select></label><button>Save group</button></form><p id="admin-feedback" class="muted" role="status"></p><h2>Users</h2><pre id="users">Loading…</pre><h2>Groups</h2><pre id="groups">Loading…</pre><h2>Applications</h2><pre id="admin-apps">Loading…</pre><h2>Audit log</h2><pre id="audit">Loading…</pre></div>`
           : name === "profile"
             ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
@@ -259,6 +259,84 @@ function startShell(user) {
     const fleet = document.querySelector("#fleet-status") || Object.assign(document.createElement("pre"), { id: "fleet-status" });
     fleet.textContent = JSON.stringify(records[4].body, null, 2);
     if (!fleet.parentElement) { const heading = document.createElement("h2"); heading.textContent = "Fleet groups and nodes"; document.querySelector(".admin-card").append(heading, fleet); }
+    const overview = document.querySelector("#fleet-overview");
+    if (overview) {
+      const data = records[4].body || {};
+      overview.replaceChildren();
+      const quorum = data.members?.length ? (data.etcdHealth?.quorum === true ? "quorum healthy" : data.etcdHealth?.quorum === false ? "quorum unavailable" : "quorum unknown") : "membership unavailable";
+      const summary = document.createElement("p");
+      summary.textContent = `Cluster state: ${data.state || "unknown"} · etcd: ${quorum} · members observed ${data.etcdHealth?.observedMembers ?? "unknown"} · required ${data.etcdHealth?.requiredMembers ?? "unknown"}`;
+      overview.append(summary);
+      const grid = document.createElement("div");
+      grid.className = "status-grid";
+      for (const node of data.nodes || []) {
+        const card = document.createElement("article");
+        card.className = `status-card ${node.state === "available" ? "available" : "unknown"}`;
+        const heading = document.createElement("strong");
+        heading.textContent = node.hostname || node.endpoint || "Node";
+        const role = document.createElement("span");
+        role.textContent = `${node.state || "unknown"} · ${node.role || "role unknown"}`;
+        const detail = document.createElement("small");
+        const apps = Object.entries(node.applications || {}).map(([name, app]) => `${name}: ${app.status || "unknown"}${app.ready ? " ready" : ""}`).join("; ") || "No managed app observations";
+        const units = Object.entries(node.units || {}).map(([name, unit]) => `${name}: ${unit.activeState || "unknown"}/${unit.subState || "unknown"}`).join("; ") || "No service unit observations";
+        const storage = node.storage ? `${node.storage.mounted ? "mounted" : "not mounted"} · ${formatBytes(node.storage.freeBytes)} free of ${formatBytes(node.storage.totalBytes)}` : "storage observation unavailable";
+        const pools = (node.pools || []).map((pool) => `${pool.name}: ${pool.health || "unknown"}`).join("; ") || "pool health unavailable";
+        detail.textContent = `CPU ${Number.isFinite(node.cpuPercent) ? `${node.cpuPercent.toFixed(1)}%` : "unknown"} · memory available ${formatBytes(node.memoryBytes)} · disk free ${formatBytes(node.diskBytes)} · ${storage} · ${pools}. Apps: ${apps}. Units: ${units}. Observed ${node.observedAtIso || "unknown"}.`;
+        card.append(heading, role, detail);
+        grid.append(card);
+      }
+      overview.append(grid);
+    }
+    const operations = document.querySelector("#fleet-operations");
+    if (operations) {
+      operations.replaceChildren();
+      const apps = (records[2].body || []).filter((item) => item.registryManaged);
+      if (!apps.length) {
+        operations.textContent = "No registry managed application ownership is currently observable.";
+      } else {
+        for (const item of apps) {
+          const row = document.createElement("div");
+          row.className = "fleet-operation-row";
+          const description = document.createElement("p");
+          description.textContent = `${item.name} · ${item.health || "unknown"}${item.nodeId ? ` · owner ${item.nodeId}` : " · no current owner"}${item.generation ? ` · generation ${item.generation}` : ""}${item.routeRequired ? ` · ingress ${item.ready ? "ready" : "unavailable"}` : " · no VIP ingress declared"}`;
+          const eligible = Array.isArray(item.eligibleNodes) ? item.eligibleNodes : [];
+          const target = document.createElement("select");
+          target.setAttribute("aria-label", `Target node for ${item.name}`);
+          target.add(new Option("Choose eligible target", ""));
+          for (const node of eligible) target.add(new Option(node, node));
+          const move = document.createElement("button");
+          move.type = "button";
+          move.textContent = "Move application";
+          move.disabled = eligible.length === 0 || data.state !== "available" || data.etcdHealth?.quorum !== true;
+          const status = document.createElement("p");
+          status.className = "muted";
+          status.setAttribute("role", "status");
+          move.addEventListener("click", async () => {
+            if (!target.value) { status.textContent = "Choose a declared eligible node."; return; }
+            const node = (data.nodes || []).find((entry) => entry.nodeId === target.value);
+            const observedAt = Date.parse(node?.observedAtIso || "");
+            if (!node || node.state !== "available" || !Number.isFinite(observedAt) || Date.now() - observedAt < -5000 || Date.now() - observedAt > 30000) { status.textContent = "Target node has no fresh availability observation; reload the administration view."; return; }
+            if (!window.confirm(`Move ${item.name} to ${target.value}? The controller will use its safe ownership handoff.`)) return;
+            move.disabled = true;
+            status.textContent = "Submitting confirmed move to the controller…";
+            const submitted = await request("/api/admin/operations/move", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ instanceId: item.registryId, targetNode: target.value, confirmed: true }) });
+            if (!submitted.response.ok) { status.textContent = submitted.body.error || "Controller rejected the operation."; move.disabled = false; return; }
+            const operationId = submitted.body.operationId;
+            status.textContent = `Operation ${operationId}: ${submitted.body.state || "queued"}`;
+            for (let attempt = 0; attempt < 60; attempt += 1) {
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              const latest = await request(`/api/admin/operations/${operationId}`);
+              if (!latest.response.ok) { status.textContent = latest.body.error || "Operation status unavailable."; break; }
+              status.textContent = `Operation ${operationId}: ${latest.body.state || "unknown"}${latest.body.reason ? ` · ${latest.body.reason}` : ""}`;
+              if (["succeeded", "failed"].includes(latest.body.state)) break;
+            }
+            move.disabled = false;
+          });
+          row.append(description, target, move, status);
+          operations.append(row);
+        }
+      }
+    }
     const actionList = (id, entries, label, endpoint, method = "PATCH") => {
       const target = document.querySelector(`#${id}`);
       if (!target || !Array.isArray(entries)) return;
