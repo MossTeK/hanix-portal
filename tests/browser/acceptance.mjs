@@ -169,7 +169,7 @@ async function runTarget(name, baseUrl) {
   });
 
   let temporaryWorkspace;
-  let temporaryAppId;
+  const temporaryAppIds = [];
   try {
     let authMethod = "unknown";
     await check("Portal login reaches usable Home", async () => {
@@ -187,23 +187,29 @@ async function runTarget(name, baseUrl) {
 
     await check("authorized application directory and denied application route", async () => {
       if (name === "staging" && stagingMutationsEnabled) {
-        const fixtureName = `browser-fixture-${Date.now()}`;
-        const created = await page.evaluate(async (name) => {
-          const response = await fetch("/api/admin/apps", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ name, description: "Temporary browser acceptance fixture", url: "https://example.com/", source: "custom", mode: "embedded", icon: "grid", monitor: false }),
-          });
-          return response.status;
-        }, fixtureName);
-        assert.equal(created, 201, "isolated staging must accept its temporary embedded app fixture");
-        const fixture = await page.evaluate(async (name) => {
+        const nonce = Date.now();
+        const fixtures = [
+          { name: `browser-embedded-${nonce}`, mode: "embedded" },
+          { name: `browser-external-${nonce}`, mode: "external" },
+        ];
+        for (const fixture of fixtures) {
+          const created = await page.evaluate(async (item) => {
+            const response = await fetch("/api/admin/apps", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ name: item.name, description: "Temporary browser acceptance fixture", url: "https://example.com/", source: "custom", mode: item.mode, icon: "grid", monitor: false }),
+            });
+            return response.status;
+          }, fixture);
+          assert.equal(created, 201, "isolated staging must accept each temporary application fixture");
+        }
+        const fixtureIds = await page.evaluate(async (names) => {
           const response = await fetch("/api/apps");
           const items = response.ok ? await response.json() : [];
-          return items.find((item) => item.name === name)?.id ?? null;
-        }, fixtureName);
-        assert.ok(fixture, "temporary staging app must appear in the authorized directory");
-        temporaryAppId = fixture;
+          return names.map((name) => items.find((item) => item.name === name)?.id ?? null);
+        }, fixtures.map((item) => item.name));
+        assert.ok(fixtureIds.every(Boolean), "temporary staging apps must appear in the authorized directory");
+        temporaryAppIds.push(...fixtureIds);
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
       }
@@ -213,6 +219,12 @@ async function runTarget(name, baseUrl) {
       });
       assert.equal(apps.status, 200);
       assert.ok(Array.isArray(apps.items));
+      assert.ok(apps.items.length >= 2, "the granted user must see at least two authorized applications");
+      const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+      await collapse.click();
+      assert.equal(await page.evaluate(() => document.body.classList.contains("collapsed")), true);
+      await page.getByRole("button", { name: "Expand sidebar" }).click();
+      assert.equal(await page.evaluate(() => document.body.classList.contains("collapsed")), false);
       await page.locator("#home-apps-toggle").click();
       await page.waitForFunction(() => document.querySelector("#home-app-list")?.hidden === false);
       assert.equal(await page.locator("#home-app-list button").count(), apps.items.length);
@@ -224,14 +236,25 @@ async function runTarget(name, baseUrl) {
       const embeddedIndex = apps.items.findIndex((item) => item.mode === "embedded");
       assert.notEqual(embeddedIndex, -1, "a registered embedded app is required for the navigation check");
       const embedded = apps.items[embeddedIndex];
-      await page.locator("#home-app-list button").nth(embeddedIndex).click();
+      const embeddedButton = page.locator("#home-app-list button").filter({ hasText: embedded.name });
+      await embeddedButton.click();
       await page.locator(`#apps iframe[data-app-id="${embedded.id}"]`).waitFor({ state: "visible", timeout: 20_000 });
+      assert.equal(await page.locator("#apps .frame-open").getAttribute("href"), embedded.url, "blocked embedded apps must offer the authorized app URL as a fallback");
+      assert.equal(await page.locator("#apps .frame-open").getAttribute("rel"), "noopener noreferrer");
       const recentCacheUpdated = await page.evaluate(async (id) => {
         const identity = await (await fetch("/api/me")).json();
         const recent = JSON.parse(localStorage.getItem(`hanix-recent-apps:${identity.username}`) || "[]");
         return recent.some((item) => String(item.id) === String(id));
       }, embedded.id);
       assert.equal(recentCacheUpdated, true, "opening an authorized app must update the recent-app cache");
+      await page.locator('button[data-view="home"]').click();
+      const external = apps.items.find((item) => item.mode === "external");
+      assert.ok(external, "at least one approved app must support the external link flow");
+      const popup = page.waitForEvent("popup");
+      await page.locator("#home-app-list button").filter({ hasText: external.name }).click();
+      const openedPage = await popup;
+      await openedPage.waitForURL((url) => url.origin === new URL(external.url).origin, { timeout: 20_000 });
+      await openedPage.close();
       await page.locator('button[data-view="home"]').click();
     });
 
@@ -288,16 +311,35 @@ async function runTarget(name, baseUrl) {
     });
 
     if (name === "staging" && stagingMutationsEnabled) {
-      await check("workspace creation persists and is cleaned up", async () => {
+      await check("Home and workspace application editing persist and clean up", async () => {
         temporaryWorkspace = `browser-check-${Date.now()}`;
+        await page.locator('button[data-view="home"]').click();
+        await page.getByRole("button", { name: "Pin app" }).click();
+        await page.locator('#home-element-form select[name="appId"]').selectOption(String(temporaryAppIds[0]));
+        await page.getByRole("button", { name: "Add to Home" }).click();
+        await page.locator(".home-app-shortcut").waitFor();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForSelector('nav[aria-label="Primary navigation"]');
+        await page.locator(".home-app-shortcut").waitFor();
         await page.getByRole("button", { name: "Workspaces" }).click();
         page.once("dialog", (dialog) => dialog.accept(temporaryWorkspace));
         await page.getByRole("button", { name: "New workspace" }).click();
         await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+        page.once("dialog", (dialog) => dialog.accept(String(temporaryAppIds[0])));
+        await page.getByRole("button", { name: "Add app" }).click();
+        await page.locator(".workspace-pane iframe").waitFor();
+        page.once("dialog", (dialog) => dialog.accept("clock"));
+        await page.getByRole("button", { name: "Add widget" }).click();
+        await page.locator(".workspace-pane", { hasText: "clock" }).waitFor();
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
         await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+        assert.equal(await page.locator(".workspace-pane").count(), 2, "workspace app and widget panes must persist across reload");
+        await page.locator('.workspace-pane button[aria-label="Maximize pane"]').first().click();
+        await page.locator(".workspace-pane.maximized").waitFor();
+        await page.locator('.workspace-pane button[aria-label="Minimize pane"]').first().click();
+        await page.locator(".workspace-pane.minimized").waitFor();
       });
     } else {
       diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation runs only on isolated staging with PORTAL_BROWSER_MUTATIONS=1" });
@@ -328,7 +370,7 @@ async function runTarget(name, baseUrl) {
         fatalError ||= error;
       }
     }
-    if (temporaryAppId) {
+    for (const temporaryAppId of temporaryAppIds) {
       try {
         await page.evaluate(async (id) => {
           await fetch(`/api/admin/apps/${id}`, { method: "DELETE" });
