@@ -12,7 +12,7 @@
     in {
       packages.${system}.default = pkgs.stdenvNoCC.mkDerivation {
         pname = "hanix-portal";
-        version = "0.3.11";
+        version = "0.3.12";
         src = ./.;
         nativeBuildInputs = [ pkgs.bun ];
         buildPhase = ''
@@ -40,7 +40,7 @@
         title = "HaNix Portal";
         description = "Secure HaNix portal with Authentik sign-in, application access, and cluster operations.";
         icon = "/favicon.svg";
-        version = "0.3.11";
+        version = "0.3.12";
         sourceRevision = self.rev or (self.dirtyRev or "uncommitted");
         systems = [ "x86_64-linux" ];
         capabilities = { web = true; sso = true; storage = true; vip = true; };
