@@ -14,6 +14,9 @@ in {
     user = lib.mkOption { type = lib.types.str; default = "hanix-portal"; };
     group = lib.mkOption { type = lib.types.str; default = "hanix-portal"; };
     oidcSecretFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = "/run/secrets/hanix-portal-oidc-client-secret"; };
+    oidcIssuer = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "HTTPS OIDC issuer used for Authentik sign-in."; };
+    oidcClientId = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    oidcRedirectUri = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     publicOrigin = lib.mkOption { type = lib.types.nullOr lib.types.str; default = "https://hanix.mossmsp.com"; description = "Trusted public origin used for reverse-proxy request validation."; };
     bootstrap = lib.mkOption { type = lib.types.bool; default = false; description = "Create the initial portal administrator from a protected password credential."; };
     bootstrapPasswordFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; description = "Protected password file used only when creating the initial portal administrator."; };
@@ -38,6 +41,9 @@ in {
           "HANIX_PORTAL_DATABASE_NAME=${settings.databaseName}"
           "HANIX_PORTAL_GRAFANA_ORIGINS=${lib.concatStringsSep "," settings.grafanaOrigins}"
           "HANIX_PORTAL_BOOTSTRAP=${if settings.bootstrap then "true" else "false"}"
+          "HANIX_PORTAL_OIDC_ISSUER=${settings.oidcIssuer or ""}"
+          "HANIX_PORTAL_OIDC_CLIENT_ID=${settings.oidcClientId or ""}"
+          "HANIX_PORTAL_OIDC_REDIRECT_URI=${settings.oidcRedirectUri or ""}"
         ] ++ lib.optional (settings.publicOrigin != null) "HANIX_PORTAL_PUBLIC_ORIGIN=${settings.publicOrigin}";
         User = settings.user;
         Group = settings.group;
@@ -56,6 +62,7 @@ in {
       { assertion = !settings.enabled || settings.tokenFile != null; message = "enabled HaNix Portal requires its token file"; }
       { assertion = !settings.bootstrap || settings.bootstrapPasswordFile != null; message = "portal bootstrap requires a protected password file"; }
       { assertion = !settings.enabled || settings.databasePasswordFile != null; message = "enabled HaNix Portal requires a PostgreSQL password credential"; }
+      { assertion = !settings.enabled || (settings.oidcIssuer == null && settings.oidcClientId == null && settings.oidcRedirectUri == null) || (settings.oidcIssuer != null && settings.oidcClientId != null && settings.oidcRedirectUri != null && settings.oidcSecretFile != null); message = "Portal OIDC requires issuer, client ID, redirect URI, and a protected client-secret file"; }
     ];
   };
 }

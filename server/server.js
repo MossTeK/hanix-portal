@@ -163,6 +163,16 @@ export async function createServer() {
   const identity = new PortalStore(databaseUrl, process.env.HANIX_PORTAL_LEGACY_DB ?? "/srv/hanix/apps/hanix-portal/portal.db");
   await identity.initialize();
   await identity.bootstrap();
+  if (process.env.HANIX_PORTAL_OIDC_ISSUER && process.env.HANIX_PORTAL_OIDC_CLIENT_ID && process.env.HANIX_PORTAL_OIDC_REDIRECT_URI && process.env.CREDENTIALS_DIRECTORY) {
+    await identity.saveProvider({
+      name: "Authentik",
+      issuer: process.env.HANIX_PORTAL_OIDC_ISSUER,
+      client_id: process.env.HANIX_PORTAL_OIDC_CLIENT_ID,
+      redirect_uri: process.env.HANIX_PORTAL_OIDC_REDIRECT_URI,
+      secret_ref: "file:" + `${process.env.CREDENTIALS_DIRECTORY}/hanix-oidc`,
+      enabled: true,
+    });
+  }
   const server = Bun.serve({
     hostname: process.env.HANIX_PORTAL_HOST ?? "127.0.0.1",
     port: Number(process.env.HANIX_PORTAL_PORT ?? 8080),
