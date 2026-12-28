@@ -335,7 +335,7 @@ async function runTarget(name, baseUrl) {
       const invalidMove = await page.evaluate(async () => (await fetch("/api/admin/operations/move", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status);
       assert.equal(invalidMove, 400, "invalid move requests must fail before contacting the controller");
       const unknownOperation = await page.evaluate(async () => (await fetch("/api/admin/operations/00000000-0000-4000-8000-000000000000")).status);
-      assert.equal(unknownOperation, 404, "unknown operation status must be reported safely");
+      assert.equal(unknownOperation, name === "staging" ? 503 : 404, "unknown operations must report not-found when the controller is configured, or unavailable when isolated staging has no controller");
       const rejected = await page.evaluate(async () => {
         const response = await fetch("/api/admin/apps", {
           method: "POST",
@@ -365,12 +365,14 @@ async function runTarget(name, baseUrl) {
         temporaryWorkspace = `browser-check-${Date.now()}`;
         await page.locator('button[data-view="home"]').click();
         await page.getByRole("button", { name: "Pin app" }).click();
-        await page.locator('#home-element-form select[name="appId"]').selectOption(String(temporaryAppIds[0]));
+        const appPicker = page.locator('#home-element-form select[name="appId"]');
+        await appPicker.selectOption(String(temporaryAppIds[0]));
+        const pinnedAppName = (await appPicker.locator("option:checked").textContent()).trim();
         await page.getByRole("button", { name: "Add to Home" }).click();
-        await page.locator(".home-app-shortcut").waitFor();
+        await page.locator(".home-app-shortcut").filter({ hasText: pinnedAppName }).waitFor();
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
-        await page.locator(".home-app-shortcut").waitFor();
+        await page.locator(".home-app-shortcut").filter({ hasText: pinnedAppName }).waitFor();
         await page.getByRole("button", { name: "Workspaces" }).click();
         page.once("dialog", (dialog) => dialog.accept(temporaryWorkspace));
         await page.getByRole("button", { name: "New workspace" }).click();
