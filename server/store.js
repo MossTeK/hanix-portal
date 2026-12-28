@@ -389,7 +389,9 @@ export class PortalStore {
       const appIds = new Set(homeDesktop.filter((element) => element.type === "app").map((element) => element.appId));
       if (appIds.size) {
         const allowed = new Set((await this.apps(user)).map((app) => Number(app.id)));
-        if ([...appIds].some((id) => !allowed.has(id))) throw new Error("home desktop includes an unavailable application");
+        const previousLayout = Array.isArray(current.homeDesktop) ? current.homeDesktop : [];
+        const previouslyPinned = new Set(previousLayout.filter((element) => element.type === "app").map((element) => Number(element.appId)));
+        if ([...appIds].some((id) => !allowed.has(id) && !previouslyPinned.has(id))) throw new Error("home desktop includes an unavailable application");
       }
       clean.homeDesktop = homeDesktop;
     }

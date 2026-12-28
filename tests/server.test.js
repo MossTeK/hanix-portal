@@ -200,6 +200,21 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     expect((await fetch(`${base}/api/admin/operations/${operation.operationId}`, { headers: readerHeaders })).status).toBe(403);
     expect((await (await fetch(`${base}/api/apps`, { headers: readerHeaders })).json()).map((item) => item.name)).toContain("Project board");
     expect((await fetch(`${base}/api/apps/${app.id}/frame`, { headers: readerHeaders, redirect: "manual" })).status).toBe(403);
+
+    const pinnedHome = [{ id: "retained-project", type: "app", appId: Number(app.id), x: 0, y: 0, w: 4, h: 3 }];
+    const pinResult = await fetch(`${base}/api/preferences`, { method: "PUT", headers: readerHeaders, body: JSON.stringify({ theme: "dark", homeDesktop: pinnedHome }) });
+    expect(pinResult.status).toBe(200);
+    const revokeApp = await fetch(`${base}/api/admin/groups/${group.id}`, { method: "PATCH", headers: adminHeaders, body: JSON.stringify({ name: "project-readers", role: "viewer", userIds: [user.id], appIds: [] }) });
+    expect(revokeApp.status).toBe(200);
+    expect((await (await fetch(`${base}/api/apps`, { headers: readerHeaders })).json()).map((item) => item.name)).not.toContain("Project board");
+    const retainedPreferences = await (await fetch(`${base}/api/preferences`, { headers: readerHeaders })).json();
+    const themeUpdate = await fetch(`${base}/api/preferences`, { method: "PUT", headers: readerHeaders, body: JSON.stringify({ ...retainedPreferences, theme: "light" }) });
+    expect(themeUpdate.status).toBe(200);
+    expect(await themeUpdate.json()).toMatchObject({ theme: "light", homeDesktop: pinnedHome });
+    const unauthorizedPin = await fetch(`${base}/api/preferences`, { method: "PUT", headers: readerHeaders, body: JSON.stringify({ ...retainedPreferences, homeDesktop: [...pinnedHome, { id: "new-ungranted-app", type: "app", appId: 2147483647, x: 4, y: 0, w: 4, h: 3 }] }) });
+    expect(unauthorizedPin.status).toBe(400);
+    const restoreApp = await fetch(`${base}/api/admin/groups/${group.id}`, { method: "PATCH", headers: adminHeaders, body: JSON.stringify({ name: "project-readers", role: "viewer", userIds: [user.id], appIds: [app.id] }) });
+    expect(restoreApp.status).toBe(200);
     const reset = await fetch(`${base}/api/admin/users/${user.id}/password`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ password: "reader-reset-test-password" }) });
     expect(reset.status).toBe(200);
     expect((await fetch(`${base}/api/apps`, { headers: readerHeaders })).status).toBe(401);
