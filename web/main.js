@@ -146,6 +146,13 @@ function startShell(user) {
       entry.toolbar.className = "frame-toolbar";
       entry.toolbar.innerHTML = `<strong></strong><span class="frame-status">Loading…</span><button class="frame-reload">Reload</button><button class="frame-close">Close</button>`;
       entry.toolbar.querySelector("strong").textContent = item.name;
+      const fallback = document.createElement("a");
+      fallback.className = "frame-open";
+      fallback.href = item.url;
+      fallback.target = "_blank";
+      fallback.rel = "noopener noreferrer";
+      fallback.textContent = "Open in new tab";
+      entry.toolbar.querySelector(".frame-reload").before(fallback);
       frame.addEventListener(
         "load",
         () =>
@@ -521,7 +528,10 @@ function startShell(user) {
   const setCollapsed = (value) => {
     document.body.classList.toggle("collapsed", value);
     localStorage.setItem("hanix-sidebar-collapsed", String(value));
-    document.querySelector("#collapse").textContent = value ? "›" : "‹";
+    const control = document.querySelector("#collapse");
+    control.textContent = value ? "›" : "‹";
+    control.setAttribute("aria-label", value ? "Expand sidebar" : "Collapse sidebar");
+    control.title = value ? "Expand sidebar" : "Collapse sidebar";
   };
   const setTheme = (light) => {
     document.body.classList.toggle("light", light);
