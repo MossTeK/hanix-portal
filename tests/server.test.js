@@ -51,6 +51,9 @@ test("uses the wall-clock agent observation timestamp for node freshness", () =>
 
 test("serves the Portal SVG icon with its image MIME type", () => {
   expect(staticAssetContentType("favicon.svg")).toBe("image/svg+xml");
+  expect(isKnownStaticAsset("service-worker.js")).toBe(true);
+  expect(staticAssetContentType("service-worker.js")).toBe("text/javascript");
+  expect(isKnownStaticAsset("api/status")).toBe(false);
 });
 
 test("blocks non-HTTPS and local widget sources", async () => {
