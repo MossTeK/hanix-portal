@@ -321,6 +321,17 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.locator("dialog:visible").count(), 0, "normal view must not leave an element editor open");
     });
 
+    await check("Home search and notifications controls are usable", async () => {
+      await page.getByRole("button", { name: "Search applications" }).click();
+      const search = page.getByRole("searchbox", { name: "Search applications" });
+      await search.fill("resume");
+      assert.equal(await page.locator("#home-recent-apps > button:visible").count(), 1, "search should filter authorized application shortcuts");
+      await search.press("Escape");
+      assert.equal(await search.isHidden(), true, "Escape should close application search");
+      await page.getByRole("button", { name: "Jump to service notifications" }).click();
+      await page.locator(".home-desktop-pane").filter({ hasText: "Service notifications" }).waitFor({ state: "visible" });
+    });
+
     await check("Home board template renders live widgets and authorized embeds", async () => {
       await page.setViewportSize({ width: 1365, height: 900 });
       const savedBefore = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
@@ -552,11 +563,19 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("button", { name: "Toggle theme" }).click();
       await page.waitForFunction((expected) => document.body.classList.contains("light") !== expected, wasLight);
       const changed = await page.evaluate(() => document.body.classList.contains("light"));
+      const stored = await page.evaluate(async () => (await fetch("/api/preferences")).json());
+      assert.equal(stored.theme, changed ? "light" : "dark", "theme preference must be saved server-side before navigation");
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.waitForSelector('nav[aria-label="Primary navigation"]');
+      await page.waitForFunction(() => document.body.dataset.preferencesLoaded === "true");
       assert.equal(await page.evaluate(() => document.body.classList.contains("light")), changed);
       await page.getByRole("button", { name: "Toggle theme" }).click();
       await page.waitForFunction((expected) => document.body.classList.contains("light") === expected, wasLight);
+      await page.waitForFunction(async (expected) => {
+        const response = await fetch("/api/preferences");
+        const preferences = await response.json();
+        return preferences.theme === (expected ? "light" : "dark");
+      }, wasLight);
     });
 
     await check("late telemetry response after navigation is ignored", async () => {
