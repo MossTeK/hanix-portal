@@ -3,7 +3,7 @@ import postgres from "postgres";
 import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, isFreshAgentObservation, isKnownStaticAsset, parseNodeRecords, staticAssetContentType } from "../server/server.js";
+import { createServer, isFreshAgentObservation, isKnownStaticAsset, isRegistryIconPath, parseNodeRecords, registryApps, staticAssetContentType } from "../server/server.js";
 import { IdentityStore } from "../server/auth.js";
 import { PortalStore } from "../server/store.js";
 import { validatePublicUrl } from "../server/widgets.js";
@@ -70,6 +70,37 @@ test("serves only known local Portal assets with their declared MIME types", () 
   expect(staticAssetContentType("assets/pwa/icon-192.png")).toBe("image/png");
   expect(staticAssetContentType("assets/pwa/manifest.webmanifest")).toBe("application/manifest+json");
   expect(staticAssetContentType("assets/manifest.json")).toBe("application/json");
+});
+
+test("accepts only local catalog icon paths", () => {
+  expect(isRegistryIconPath("/assets/apps/forgejo.svg")).toBe(true);
+  expect(isRegistryIconPath("/assets/brand/hanix-mark.png")).toBe(true);
+  for (const icon of ["https://evil.example/icon.svg", "//evil.example/icon.svg", "/favicon.svg", "/assets/apps/light/forgejo.svg", "/assets/../../secret.svg", null]) {
+    expect(isRegistryIconPath(icon)).toBe(false);
+  }
+});
+
+test("projects only authorized, routed web catalog apps with registry metadata", async () => {
+  const app = { instanceId: "forgejo", appId: "hanix.forgejo", title: "Forgejo", description: "Git service", icon: "/assets/apps/forgejo.svg", sourceRevision: "abc123", capabilities: { web: true }, web: { enable: true, serveVip: true, domain: "git.example.test" } };
+  const invalidIcon = { ...app, instanceId: "outline", title: "Outline", icon: "https://evil.example/icon.svg", web: { ...app.web, domain: "docs.example.test" } };
+  const database = { ...app, instanceId: "postgresql", capabilities: { web: false }, web: { enable: false, serveVip: false, domain: "" } };
+  const now = Date.now() / 1000;
+  const assignment = { desiredState: "running", node_id: "node1", generation: 7, session_id: "session-a", specDigest: "digest-a" };
+  const observation = { observedAt: now, status: "healthy", ready: true, sessionId: "session-a", generation: 7, specDigest: "digest-a" };
+  const record = (key, value) => ({ key: btoa(key), value: btoa(JSON.stringify(value)) });
+  const payload = { kvs: [
+    record("/hanix/v1/manifest/current", { applications: [app, invalidIcon, database] }),
+    record("/hanix/v1/routes/current", { routes: [{ instanceId: "forgejo", generation: 7, specDigest: "digest-a", expiresAt: now + 60 }] }),
+    record("/hanix/v1/assignments/forgejo", assignment),
+    record("/hanix/v1/nodes/node1/apps/forgejo", observation),
+  ] };
+  const identity = {
+    async syncRegistryApps() {},
+    async apps() { return [{ id: "grant-1", registryId: "forgejo", mode: "external" }]; },
+  };
+  const result = await registryApps({ role: "user" }, identity, ["http://etcd.test:2379"], async () => ({ ok: true, json: async () => payload }));
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({ id: "grant-1", name: "Forgejo", description: "Git service", icon: "/assets/apps/forgejo.svg", sourceRevision: "abc123", ready: true });
 });
 
 test("keeps registry icon lookup separate from optional external illustrations", () => {
