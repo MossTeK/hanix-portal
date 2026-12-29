@@ -305,6 +305,17 @@ async function runTarget(name, baseUrl) {
           overflowElements: [...document.querySelectorAll("body *")].map((element) => ({ tag: element.tagName.toLowerCase(), id: element.id || "", className: typeof element.className === "string" ? element.className : "", right: Math.round(element.getBoundingClientRect().right), width: Math.round(element.getBoundingClientRect().width), scrollWidth: element.scrollWidth, clientWidth: element.clientWidth })).filter((element) => element.right > innerWidth + 1 || element.scrollWidth > element.clientWidth + 1).slice(0, 12),
         }));
         diagnostics.viewportAudit.push(layout);
+        if (width === 390) {
+          const homeFrame = page.locator("#home-desktop-elements iframe[data-app-id]").first();
+          if (await homeFrame.count()) {
+            await homeFrame.scrollIntoViewIfNeeded();
+            const frame = await homeFrame.contentFrame();
+            assert.ok(frame, "the mobile Home desktop must retain its authorized embedded application frame");
+            await frame.waitForLoadState("load", { timeout: 20_000 });
+            assert.ok(await frame.locator("body > *").count() > 0, "the mobile Home embed must render its real authorized application content");
+            await page.evaluate(() => window.scrollTo(0, 0));
+          }
+        }
         await page.screenshot({ path: join(output, `home-${width}x${height}.png`), fullPage: true });
         assert.equal(layout.document.width <= width, true, `${width}x${height} has horizontal overflow`);
       }
