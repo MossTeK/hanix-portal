@@ -72,3 +72,34 @@ test("accepts healthy non-web apps without an ingress route", async () => {
   expect(viewer).toEqual([]);
   server.stop();
 });
+
+test("uses the registry's verified frame policy for permitted applications", async () => {
+  const records = {
+    "/hanix/v1/manifest/current": {
+      applications: [{
+        instanceId: "forgejo", appId: "hanix.forgejo", title: "Forgejo", description: "Git service",
+        icon: "/assets/apps/forgejo.svg", lightIcon: "/assets/apps/light/forgejo.svg", sourceRevision: "abc123",
+        capabilities: { web: true }, web: { enable: true, serveVip: true, domain: "forgejo.example.test" },
+        portal: { embeddable: true },
+      }],
+    },
+    "/hanix/v1/assignments/forgejo": { node_id: "node2", session_id: "session-git", generation: 56, specDigest: "digest-git", desiredState: "running" },
+    "/hanix/v1/routes/current": { routes: [{ instanceId: "forgejo", generation: 56, specDigest: "digest-git", expiresAt: Date.now() / 1000 + 30 }] },
+    "/hanix/v1/nodes/node2/apps/forgejo": { status: "healthy", ready: true, sessionId: "session-git", generation: 56, specDigest: "digest-git", observedAt: Date.now() / 1000 },
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      return Response.json({ kvs: Object.entries(records).map(([key, value]) => ({ key: btoa(key), value: btoa(JSON.stringify(value)) })) });
+    },
+  });
+  const apps = await registryApps(
+    { role: "administrator" },
+    { apps: () => [{ id: 3, registryId: "forgejo", mode: "external" }], syncRegistryApps() {} },
+    [`http://127.0.0.1:${server.port}`],
+  );
+  expect(apps).toHaveLength(1);
+  expect(apps[0]).toMatchObject({ name: "Forgejo", launchable: true, mode: "embedded" });
+  server.stop();
+});
