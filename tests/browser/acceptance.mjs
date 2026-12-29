@@ -356,8 +356,8 @@ async function runTarget(name, baseUrl) {
       const savedBefore = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
       await page.getByRole("button", { name: "Edit workspace" }).click();
       assert.equal(await page.locator("#home-inspector").isVisible(), true, "edit mode must open a dedicated Home inspector");
-      const app = await page.evaluate(async () => (await (await fetch("/api/apps")).json()).find((item) => item.launchable !== false));
-      assert.ok(app, "the authorized directory must include a launchable app");
+      const app = await page.evaluate(async () => (await (await fetch("/api/apps")).json()).find((item) => item.registryManaged && item.launchable !== false && item.mode === "embedded"));
+      assert.ok(app, "the authorized directory must include a launchable app approved for embedding");
       await page.getByRole("button", { name: "Apps", exact: true }).click();
       assert.equal(await page.getByRole("button", { name: `Add ${app.name}` }).count(), 1, "the inspector must list the real authorized embedded app");
       await page.getByRole("tab", { name: "Layout" }).click();
@@ -388,6 +388,7 @@ async function runTarget(name, baseUrl) {
         });
         return { embed: { top: embed.top, bottom: embed.bottom, height: embed.height }, calendarLastDay: { top: lastDay.top, bottom: lastDay.bottom, paneBottom: calendarPane.bottom }, rows };
       });
+      diagnostics.homeDesktopGeometry = desktopGeometry;
       assert.ok(desktopGeometry.embed.top < 900 && desktopGeometry.embed.bottom > desktopGeometry.embed.top, "the approved app embed must be visible in the desktop Home viewport");
       assert.ok(desktopGeometry.calendarLastDay.bottom <= desktopGeometry.calendarLastDay.paneBottom, "the final calendar week must fit inside its pane");
       assert.ok(desktopGeometry.rows.length >= 2 && desktopGeometry.rows.every((row) => Math.abs(row.x - desktopGeometry.rows[0].x) < 1), "live node rows must stack in one readable cluster column");
@@ -460,7 +461,7 @@ async function runTarget(name, baseUrl) {
       const launchers = apps.items.filter((item) => item.launchable !== false);
       const infrastructureServices = apps.items.filter((item) => item.registryManaged && item.capabilities?.web === false);
       diagnostics.catalogAudit = {
-        records: apps.items.map(({ registryId, name, title, icon, lightIcon, launchable, url, capabilities }) => ({ registryId, name, title, icon, lightIcon, launchable, url, web: capabilities?.web })),
+        records: apps.items.map(({ registryId, name, title, icon, lightIcon, launchable, url, mode, capabilities }) => ({ registryId, name, title, icon, lightIcon, launchable, url, mode, web: capabilities?.web })),
         launcherCount: launchers.length,
         infrastructureCount: infrastructureServices.length,
       };
@@ -497,8 +498,13 @@ async function runTarget(name, baseUrl) {
       await page.locator('button[data-view="home"]').click();
       const external = launchers.find((item) => item.mode === "external");
       assert.ok(external, "at least one approved app must exercise the in-portal app flow");
+      let unexpectedPopup = false;
+      page.once("popup", () => { unexpectedPopup = true; });
       await page.locator("#home-app-list button").filter({ hasText: external.name }).click();
-      await page.locator(`#apps iframe[data-app-id="${external.id}"]`).waitFor({ state: "visible", timeout: 20_000 });
+      await page.locator("#apps .app-frame-message").waitFor({ state: "visible" });
+      assert.equal(await page.locator(`#apps iframe[data-app-id="${external.id}"]`).count(), 0, "external-mode apps must not render a blank, policy-blocked iframe");
+      assert.equal(await page.getByRole("link", { name: `Open ${external.name}` }).getAttribute("target"), "_blank", "opening an external app requires an explicit user click");
+      assert.equal(unexpectedPopup, false, "opening the Portal fallback must not launch an unsolicited browser window");
       assert.equal(new URL(page.url()).hostname, new URL(baseUrl).hostname, "external-mode apps must not open a separate browser window");
       await page.locator('button[data-view="home"]').click();
     });
@@ -623,7 +629,23 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("heading", { name: "Cluster status" }).waitFor();
       assert.equal(await page.getByText("History window", { exact: false }).count(), 0, "the history window panel is removed");
       await page.getByRole("button", { name: "Workspaces" }).click();
+      await page.getByRole("heading", { name: "Workspaces" }).waitFor();
       assert.equal(await page.getByText("History window", { exact: false }).count(), 0, "stale status history must not remain on Workspaces");
+      const workspaceLink = page.locator('#workspace-nav button[aria-label^="Open workspace "]').first();
+      if (await workspaceLink.count()) {
+        const workspaceLabel = await workspaceLink.getAttribute("aria-label");
+        const workspaceName = workspaceLabel?.replace(/^Open workspace /, "") || "";
+        await workspaceLink.click();
+        if (workspaceName) await page.getByRole("heading", { name: workspaceName }).waitFor();
+        await page.screenshot({ path: join(output, "workspace-normal-1365x900.png") });
+      }
+      const editWorkspace = page.getByRole("button", { name: /edit workspace/i });
+      if (await editWorkspace.count()) {
+        await editWorkspace.click();
+        await page.screenshot({ path: join(output, "workspace-edit-1365x900.png") });
+        const cancelEdits = page.getByRole("button", { name: /cancel edits/i });
+        if (await cancelEdits.count()) await cancelEdits.click();
+      }
     });
 
     if (name === "staging" && stagingMutationsEnabled) {
@@ -633,25 +655,20 @@ async function runTarget(name, baseUrl) {
           const response = await fetch("/api/apps");
           return response.ok ? response.json() : [];
         });
-        const appItem = directory.find((item) => item.launchable !== false);
+        const appItem = directory.find((item) => item.registryManaged && item.launchable !== false && item.mode === "embedded");
         assert.ok(appItem, "the staging fixture must include an actual authorized portal app");
-        const created = await page.evaluate(async (name) => {
-          const response = await fetch("/api/workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, layout: [] }) });
-          return response.ok ? response.json() : null;
-        }, temporaryWorkspace);
-        assert.ok(created, "workspace API must accept the user's saved canvas");
-        await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForSelector('nav[aria-label="Primary navigation"]');
-        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
-        await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
-        await page.getByRole("button", { name: /edit workspace/i }).click();
-        await page.getByRole("button", { name: "Add app" }).click();
+        await page.getByRole("button", { name: "Workspaces" }).click();
+        await page.getByRole("button", { name: "New workspace" }).click();
+        const createWorkspaceDialog = page.getByRole("dialog", { name: "New workspace" });
+        await createWorkspaceDialog.getByLabel("Workspace name").fill(temporaryWorkspace);
+        await createWorkspaceDialog.getByRole("button", { name: "Continue to apps" }).click();
         const appPicker = page.getByRole("dialog", { name: "Add an application" });
+        await appPicker.waitFor({ state: "visible" });
         await page.screenshot({ path: join(output, "workspace-app-picker-1365x900.png") });
         const pickerCount = await appPicker.locator(".workspace-picker-item").count();
         const pickerDebug = await appPicker.evaluate((dialog) => ({ open: dialog.open, kind: dialog.dataset.kind, children: dialog.querySelector(".workspace-picker-list")?.children.length ?? -1, text: dialog.querySelector(".workspace-picker-list")?.textContent ?? "" }));
-        assert.equal(pickerCount, directory.filter((item) => item.launchable !== false).length, `app picker must list the authorized directory (${pickerCount} displayed; ${directory.length} API records; ${JSON.stringify(pickerDebug)})`);
-        await appPicker.getByRole("button", { name: new RegExp(appItem.name, "i") }).click();
+        assert.equal(pickerCount, directory.filter((item) => item.launchable !== false && Number.isSafeInteger(Number(item.id))).length, `app picker must list launchable authorized apps (${pickerCount} displayed; ${directory.length} API records; ${JSON.stringify(pickerDebug)})`);
+        await appPicker.locator(".workspace-picker-item").filter({ has: page.getByText(appItem.name, { exact: true }) }).click();
         await appPicker.getByRole("button", { name: "Add to workspace" }).click();
         const resizeHandle = page.getByRole("button", { name: `Resize ${appItem.name}` });
         const handleBounds = await resizeHandle.boundingBox();
@@ -670,14 +687,50 @@ async function runTarget(name, baseUrl) {
         const persistedElement = page.locator(".workspace-pane").filter({ hasText: appItem.name });
         await persistedElement.waitFor();
         assert.equal(await persistedElement.locator("iframe[data-app-id]").count(), 1, "authorized app embed must persist across refresh");
-        await page.screenshot({ path: join(output, "workspace-embedded-app-1365x900.png") });
+        const embeddedHost = new URL(appItem.url).hostname;
+        let workspaceAppFrame = page.frames().find((frame) => {
+          try { return new URL(frame.url()).hostname === embeddedHost; } catch { return false; }
+        });
+        for (let attempt = 0; !workspaceAppFrame && attempt < 40; attempt += 1) {
+          await page.waitForTimeout(250);
+          workspaceAppFrame = page.frames().find((frame) => {
+            try { return new URL(frame.url()).hostname === embeddedHost; } catch { return false; }
+          });
+        }
+        assert.ok(workspaceAppFrame, "workspace pane must navigate to the actual approved app origin");
+        await workspaceAppFrame.waitForLoadState("load", { timeout: 15_000 });
+        const workspaceEmbedAudit = await workspaceAppFrame.evaluate(() => ({
+          titlePresent: document.title.trim().length > 0,
+          bodyChildren: document.body?.children.length ?? 0,
+          visibleBodyChildren: [...(document.body?.children ?? [])].filter((element) => {
+            const box = element.getBoundingClientRect();
+            return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== "hidden";
+          }).length,
+          textLength: document.body?.innerText.trim().length ?? 0,
+        }));
+        diagnostics.workspaceEmbedAudit = workspaceEmbedAudit;
+        assert.ok(workspaceEmbedAudit.bodyChildren > 0 && workspaceEmbedAudit.visibleBodyChildren > 0 && workspaceEmbedAudit.textLength > 0, "workspace pane must render visible, non-empty real app content");
+        await page.screenshot({ path: join(output, "workspace-normal-1365x900.png") });
         await page.getByRole("button", { name: /edit workspace/i }).click();
+        await page.screenshot({ path: join(output, "workspace-edit-1365x900.png") });
         await page.getByRole("button", { name: "Add widget" }).click();
         const widgets = page.getByRole("dialog", { name: "Add a widget" });
         await page.screenshot({ path: join(output, "workspace-widget-picker-1365x900.png") });
         await widgets.getByRole("button", { name: /clock/i }).click();
         await widgets.getByRole("button", { name: "Add to workspace" }).click();
         assert.equal(await page.locator(".workspace-pane").count(), 2, "widget picker must add a real widget to the draft canvas");
+        const clockPane = page.locator(".workspace-pane").filter({ hasText: "Clock" });
+        await clockPane.getByRole("button", { name: "Half screen" }).click();
+        assert.match(await clockPane.evaluate((pane) => pane.style.gridColumn), /span 6/, "widgets must support half-screen sizing in the draft");
+        const externalApp = directory.find((item) => item.registryManaged && item.launchable !== false && item.mode !== "embedded" && Number.isSafeInteger(Number(item.id)));
+        assert.ok(externalApp, "the authorized directory must include an app with separate-open policy");
+        await page.getByRole("button", { name: "Add app" }).click();
+        const externalPicker = page.getByRole("dialog", { name: "Add an application" });
+        await externalPicker.locator(".workspace-picker-item").filter({ has: page.getByText(externalApp.name, { exact: true }) }).click();
+        await externalPicker.getByRole("button", { name: "Add to workspace" }).click();
+        const externalPane = page.locator(".workspace-pane").filter({ has: page.getByText(`${externalApp.name} opens separately`, { exact: true }) });
+        await externalPane.waitFor();
+        assert.equal(await externalPane.locator("iframe").count(), 0, "workspace canvas must show a clear frame-policy state instead of a blocked iframe");
         await page.getByRole("button", { name: /cancel edits/i }).click();
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
@@ -691,14 +744,30 @@ async function runTarget(name, baseUrl) {
         await page.locator(".workspace-pane").first().waitFor();
         assert.equal(await page.locator(".workspace-pane").count(), 1, "Cancel must discard the draft widget without mutating persisted layout");
         await page.getByRole("button", { name: /edit workspace/i }).click();
+        await page.getByRole("button", { name: "Half screen" }).click();
+        assert.match(await page.locator(".workspace-pane").first().evaluate((pane) => pane.style.gridColumn), /span 6/, "app half-screen sizing must update the canvas geometry");
+        await page.getByRole("button", { name: "Save layout" }).click();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForSelector('nav[aria-label="Primary navigation"]');
+        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
+        await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+        assert.match(await page.locator(".workspace-pane").first().evaluate((pane) => pane.style.gridColumn), /span 6/, "half-screen app geometry must persist across reload");
+        await page.getByRole("button", { name: /edit workspace/i }).click();
         await page.getByRole("button", { name: "Fill page" }).click();
         const maximized = page.locator(".workspace-pane.maximized");
         await maximized.waitFor();
-        const full = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, top: element.getBoundingClientRect().top, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }));
+        const full = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, top: element.getBoundingClientRect().top, right: element.getBoundingClientRect().right, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }));
         const viewportHeight = await page.evaluate(() => window.innerHeight);
-        assert.ok(full.left <= 260 && full.top === 0 && full.height >= viewportHeight - 1, "Fill page must cover the entire app area beside the persistent sidebar");
+        const viewportWidth = await page.evaluate(() => window.innerWidth);
+        assert.ok(full.left <= 260 && full.top === 0 && full.right >= viewportWidth - 1 && full.height >= viewportHeight - 1, "Fill page must cover the entire app area beside the persistent sidebar");
         await page.screenshot({ path: join(output, "workspace-fill-page-1365x900.png") });
+        await page.setViewportSize({ width: 390, height: 844 });
+        const mobileFull = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, bottom: element.getBoundingClientRect().bottom }));
+        assert.ok(mobileFull.left >= 0 && mobileFull.right <= 390 && mobileFull.bottom >= 843, "full-screen pane must stay inside the usable mobile viewport");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "maximized mobile workspace must not overflow horizontally");
+        await page.screenshot({ path: join(output, "workspace-fill-page-mobile-390x844.png") });
         await page.getByRole("button", { name: "Restore pane" }).click();
+        await page.getByRole("button", { name: /cancel edits/i }).click();
       });
     } else {
       diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation runs only on isolated staging with PORTAL_BROWSER_MUTATIONS=1" });

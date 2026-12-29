@@ -4,6 +4,15 @@
 **Reported from:** Authenticated production screenshot, 2026-12-29  
 **Acceptance source:** User report and screenshot attached to this issue; existing HaNix Portal design renders and app access policy remain authoritative.
 
+## Current investigation (2026-12-29)
+
+- The source already places authorized apps in the collapsible Home group and implements workspace app/widget picker dialogs, resize controls, half-screen and maximize actions. These remain unchecked until a current authenticated production run verifies the deployed behavior against the renders.
+- The user-reported screenshot shows a workspace app reduced to an external link and a telemetry history panel below the canvas. Current Chrome test execution could not authenticate: Authentik presented a one-time-code step after the authorized username/password flow. No one-time-code credential is available to this test session, so current authenticated visual/function acceptance remains blocked at login.
+- The current workspace picker also admitted non-launchable and non-numeric registry-only entries for administrators. The app picker now filters to launchable apps with an app ID accepted by the authenticated frame route and labels whether the app is configured for embedding.
+- Creating a workspace used a browser prompt and left users at an empty canvas. It now opens a named workspace dialog and proceeds directly to the authorized app picker; users can add widgets from the same workspace editing flow.
+- The default Home template previously selected the first launchable app even when its mode was external and its frame policy denied embedding. It now prefers an app explicitly configured for embedding. External-mode apps show an in-portal explanation and a user-clicked launch link; the Portal no longer attempts a blocked frame or opens a new window automatically.
+- Production route health was HTTP 200 with `{"status":"ok"}` at the time of this investigation. This is service health only and does not satisfy browser acceptance.
+
 ## Defects and acceptance checklist
 
 ### Sidebar app navigation
@@ -15,7 +24,8 @@
 
 ### Workspace canvas and app selection
 
-- [ ] Replace the workspace app ID prompt with a dialog that lists every HaNix app the signed-in user can access, with useful identity (name/icon/description) and search where needed.
+- [ ] Replace the workspace app ID prompt with a dialog that lists every launchable HaNix app the signed-in user can access, with useful identity (name/icon/description) and search where needed.
+- [ ] Creating a workspace opens a named dialog, then presents the authorized app picker instead of leaving a blank workspace.
 - [ ] Replace the widget type prompt with a dialog listing supported widgets and their required configuration.
 - [ ] Let users drag a pane resize handle and arrange panes with direct, understandable controls; persist the chosen size and position.
 - [ ] Support useful pane sizes including half-screen and full-screen, with a clear restore-to-canvas action.
@@ -39,3 +49,20 @@
 - [ ] Verify desktop and mobile in Chrome with DevTools, including console and failed network requests.
 - [ ] Compare deployed screenshots against the approved render and the user's reported defects.
 - [ ] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
+
+## Latest verification attempt
+
+- Date: 2026-12-29
+- Target: `https://hanix.mossmsp.com`
+- Chrome DevTools Protocol: enabled by the browser acceptance harness.
+- Result: **blocked before portal login**; Authentik requested a one-time code, so 12 browser checks were skipped and no current authenticated screenshot comparison or workspace mutation was attempted.
+- Artifacts: `/home/moss/workspace/verification/portal-workspace-correction-acceptance/deployed-current/deployed/diagnostics.json` and screenshots in the same directory.
+- Next: continue source/regression work; resume authenticated acceptance when the authorized Authentik factor is available to the existing test session.
+
+### Isolated Chrome regression run (local Portal, not production acceptance)
+
+- Target: `http://127.0.0.1:8081`, backed by a disposable PostgreSQL database and a local-only bootstrap account; read-only live HaNix telemetry was used.
+- Result: 14 checks passed, 0 failed, 1 administrator-specific check skipped. Workspace creation and app picker, widget picker, resize persistence, half/full-screen, external-mode fallback, cancel behavior, and responsive layout passed.
+- Console/network diagnostics include expected unauthenticated bootstrap `401`, denied-app `403`, and the deliberate telemetry failure `503`; no uncaught page errors. The previous Authentik `X-Frame-Options: DENY` console error no longer occurs because external-mode apps render the policy fallback.
+- Artifacts: `/home/moss/workspace/verification/portal-workspace-correction-acceptance/local-ui-0.3.26-final/staging/diagnostics.json` and its Home/workspace/picker/full-screen screenshots.
+- This local run does not replace the required authenticated public Chrome run, deployed screenshot comparison, or deployment evidence.
