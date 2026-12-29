@@ -47,7 +47,7 @@ body.light{color-scheme:light;--bg:#fafafa;--panel:#fff;--line:#d8d8d8;--text:#1
 .home-clock-slot{grid-column:span 4;min-width:0;min-height:156px}
 .home-recent{grid-column:span 8;display:flex;align-items:stretch;min-width:0;min-height:156px;margin:0;padding:10px}
 .home-recent h2{display:none}
-.home-recent #home-recent-apps{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));align-items:stretch;width:100%;gap:8px}
+.home-recent #home-recent-apps{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));align-items:stretch;width:100%;gap:8px}
 .home-recent .recent-app-tile{min-height:132px;padding:10px}
 .home-top-clock{height:100%;min-height:156px}
 .home-top-clock>header{display:none}
@@ -65,3 +65,12 @@ body.light{color-scheme:light;--bg:#fafafa;--panel:#fff;--line:#d8d8d8;--text:#1
 .home-cluster-metrics{color:var(--muted);text-align:right;white-space:nowrap}
 @media(max-width:1000px){.home-desktop .workspace-elements{grid-auto-rows:minmax(70px,70px)}}
 @media(max-width:700px){.home-dashboard-top{grid-template-columns:minmax(0,1fr);gap:10px}.home-clock-slot,.home-recent{grid-column:1;min-height:120px}.home-top-clock{min-height:120px}.home-recent .recent-app-tile{min-height:76px}.home-recent #home-recent-apps{grid-template-columns:repeat(3,minmax(0,1fr))}.home-desktop .workspace-elements{grid-auto-rows:auto}.home-calendar-body{grid-template-columns:minmax(0,1fr);gap:12px}.home-calendar-agenda{border-top:1px solid var(--line);border-left:0;padding:12px 4px}.home-cluster-node{grid-template-columns:minmax(70px,1fr) auto;gap:6px}.home-cluster-metrics{grid-column:1/-1;text-align:left}}
+
+/* Keep cluster rows readable and bring the first approved embed into the dashboard viewport. */
+.home-desktop .workspace-elements{grid-auto-rows:55px}
+.home-cluster-nodes{grid-template-columns:minmax(0,1fr);gap:0}
+.home-cluster-node{grid-template-columns:minmax(72px,auto) auto minmax(0,1fr);gap:8px;align-items:center}
+.home-cluster-metrics{white-space:normal}
+.home-cluster-status{white-space:nowrap}
+.home-cluster-status[data-state="available"]::before,.home-cluster-status[data-state="healthy"]::before{content:"";display:inline-block;width:8px;height:8px;margin:0 8px 1px 0;border-radius:50%;background:#56cf7a}
+@media(max-width:700px){.home-desktop .workspace-elements{grid-auto-rows:auto}.home-cluster-node{grid-template-columns:minmax(70px,1fr) auto;gap:6px}.home-cluster-metrics{grid-column:1/-1;text-align:left}}
