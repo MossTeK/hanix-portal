@@ -483,7 +483,7 @@ function startShell(user) {
   async function loadApps() {
     const result = await request("/api/apps");
     if (!result.response.ok) return;
-    const directory = result.body;
+    const directory = result.body.filter((item) => item.launchable !== false);
     if (!registryIconAssets.size) {
       try {
         const assets = await fetch("/assets/manifest.json", { cache: "no-store" }).then((response) => response.ok ? response.json() : null);

@@ -103,7 +103,7 @@ export function isKnownStaticAsset(asset) {
 
 /** Accept only same-origin app icons served by the Portal's local asset pack. */
 export function isRegistryIconPath(icon) {
-  return typeof icon === "string" && /^\/assets\/(?:apps|brand)\/[a-z0-9-]+\.(?:svg|png)$/.test(icon);
+  return typeof icon === "string" && /^\/assets\/(?:apps\/light|apps|brand)\/[a-z0-9-]+\.(?:svg|png)$/.test(icon);
 }
 
 async function resourceRecords(endpoint) {
@@ -163,15 +163,18 @@ export async function registryApps(
       return manifest.applications.map((app) => {
         const domain = app.web?.domain;
         const icon = app.icon;
-        if (app.capabilities?.web !== true || app.web?.enable !== true || app.web?.serveVip !== true
+        if (typeof app.instanceId !== "string" || !/^[a-z][a-z0-9-]*$/.test(app.instanceId)
           || typeof app.title !== "string" || !app.title.trim()
           || typeof app.description !== "string" || !app.description.trim()
-          || !isRegistryIconPath(icon)
-          || typeof domain !== "string" || !/^[a-z0-9.-]+$/i.test(domain)) return null;
+          || !isRegistryIconPath(icon) || !isRegistryIconPath(app.lightIcon)) return null;
+        const webCapable = app.capabilities?.web === true;
+        const webConfigured = webCapable && app.web?.enable === true && app.web?.serveVip === true
+          && typeof domain === "string" && /^[a-z0-9.-]+$/i.test(domain);
+        if (!administrator && !webConfigured) return null;
         const assignment = records.get(`/hanix/v1/assignments/${app.instanceId}`);
         const observed = assignment && records.get(`/hanix/v1/nodes/${assignment.node_id}/apps/${app.instanceId}`);
         const status = records.get(`/hanix/v1/apps/${app.instanceId}/status`);
-        const requiresRoute = true;
+        const requiresRoute = webConfigured;
         const route = (records.get("/hanix/v1/routes/current")?.routes ?? []).find((entry) => entry.instanceId === app.instanceId);
         const observedAt = observed?.observedAt ?? status?.observedAt ?? null;
         const observedAge = Date.now() / 1000 - observedAt;
@@ -192,16 +195,21 @@ export async function registryApps(
           observed.specDigest === assignment.specDigest
         );
         const grant = visible.find((item) => item.registryId === app.instanceId);
-        if (!administrator && !grant) return null;
+        if (webConfigured && !administrator && !grant) return null;
+        const launchable = webConfigured && ready;
         return {
           id: grant?.id ?? `registry:${app.instanceId}`,
           registryId: app.instanceId,
           appId: app.appId,
           name: app.title,
+          title: app.title,
           description: app.description,
           icon,
+          lightIcon: app.lightIcon,
           sourceRevision: app.sourceRevision,
-          url: `https://${domain}/`,
+          capabilities: app.capabilities,
+          launchable,
+          url: launchable ? `https://${domain}/` : "",
           mode: grant?.mode ?? "external",
           source: "hanix-registry",
           enabled: true,
@@ -339,7 +347,7 @@ export async function createServer() {
         const liveRegistryIds = new Set(catalog.map((app) => app.registryId));
         const configured = (await identity.apps(session)).filter((item) => !item.registryId || liveRegistryIds.has(item.registryId));
         const matches = (item, app) => item.registryId && item.registryId === app.registryId;
-        const linked = configured.map((item) => { const runtime = catalog.find((app) => matches(item, app)); return runtime ? { ...item, ...runtime, id: item.id, name: item.name, url: item.url } : item; });
+        const linked = configured.map((item) => { const runtime = catalog.find((app) => matches(item, app)); return runtime ? { ...item, ...runtime, id: item.id } : item; });
         return Response.json(session.role === "administrator" ? [...linked, ...catalog.filter((app) => !configured.some((item) => matches(item, app)))] : linked);
       }
       if (url.pathname.startsWith("/api/apps/") && url.pathname.endsWith("/frame") && request.method === "GET") {
