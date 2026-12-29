@@ -268,7 +268,9 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     const readerHeaders = { cookie: readerCookie, "content-type": "application/json" };
     expect((await fetch(`${base}/api/admin/operations/${operation.operationId}`, { headers: readerHeaders })).status).toBe(403);
     expect((await (await fetch(`${base}/api/apps`, { headers: readerHeaders })).json()).map((item) => item.name)).toContain("Project board");
-    expect((await fetch(`${base}/api/apps/${app.id}/frame`, { headers: readerHeaders, redirect: "manual" })).status).toBe(403);
+    const grantedFrame = await fetch(`${base}/api/apps/${app.id}/frame`, { headers: readerHeaders, redirect: "manual" });
+    expect(grantedFrame.status).toBe(302);
+    expect(grantedFrame.headers.get("location")).toBe("https://projects.example.test/");
 
     const pinnedHome = [{ id: "retained-project", type: "app", appId: Number(app.id), x: 0, y: 0, w: 4, h: 3 }];
     const pinResult = await fetch(`${base}/api/preferences`, { method: "PUT", headers: readerHeaders, body: JSON.stringify({ theme: "dark", homeDesktop: pinnedHome }) });

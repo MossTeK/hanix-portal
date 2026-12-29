@@ -353,7 +353,7 @@ export async function createServer() {
       if (url.pathname.startsWith("/api/apps/") && url.pathname.endsWith("/frame") && request.method === "GET") {
         if (!session || session.must_change) return Response.json({ error: "authentication required" }, { status: 401 });
         const item = await identity.app(session, url.pathname.split("/").at(-2));
-        if (!item || item.mode !== "embedded") return Response.json({ error: "application access denied" }, { status: 403 });
+        if (!item) return Response.json({ error: "application access denied" }, { status: 403 });
         return new Response(null, { status: 302, headers: { location: item.url } });
       }
       if (url.pathname === "/api/preferences" && request.method === "GET") {

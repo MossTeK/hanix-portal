@@ -289,6 +289,8 @@ async function runTarget(name, baseUrl) {
     await check("approved viewport screenshot and responsive baseline", async () => {
       await page.locator('button[data-view="home"]').click();
       await page.getByRole("heading", { name: "Home" }).waitFor();
+      assert.equal(await page.locator("#home-app-list").isHidden(), true, "authorized apps must start inside the collapsed Home group");
+      assert.equal(await page.locator("#home-app-list").evaluate((list) => list.parentElement.classList.contains("home-navigation")), true, "app launchers must be children of the Home navigation group");
       const viewports = [[1672, 941], [1280, 800], [1920, 1080], [390, 844]];
       diagnostics.viewportAudit = [];
       for (const [width, height] of viewports) {
@@ -306,6 +308,12 @@ async function runTarget(name, baseUrl) {
         }));
         diagnostics.viewportAudit.push(layout);
         if (width === 390) {
+          if (!(await page.locator("#home-app-list").isHidden())) await page.getByRole("button", { name: "Collapse authorized apps" }).click();
+          const appToggle = page.getByRole("button", { name: "Expand authorized apps" });
+          assert.equal(await appToggle.isVisible(), true, "mobile users must be able to expand the Home application list");
+          await appToggle.click();
+          assert.equal(await page.locator("#home-app-list").isHidden(), false, "authorized app shortcuts must appear in the expanded mobile Home group");
+          await page.getByRole("button", { name: "Collapse authorized apps" }).click();
           const homeFrame = page.locator("#home-desktop-elements iframe[data-app-id]").first();
           if (await homeFrame.count()) {
             await homeFrame.scrollIntoViewIfNeeded();
@@ -348,9 +356,9 @@ async function runTarget(name, baseUrl) {
       const savedBefore = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
       await page.getByRole("button", { name: "Edit workspace" }).click();
       assert.equal(await page.locator("#home-inspector").isVisible(), true, "edit mode must open a dedicated Home inspector");
-      const app = await page.evaluate(async () => (await (await fetch("/api/apps")).json()).find((item) => item.mode === "embedded"));
-      assert.ok(app, "the authorized directory must include an approved embedded app");
-      await page.getByRole("button", { name: "Embeds" }).click();
+      const app = await page.evaluate(async () => (await (await fetch("/api/apps")).json()).find((item) => item.launchable !== false));
+      assert.ok(app, "the authorized directory must include a launchable app");
+      await page.getByRole("button", { name: "Apps", exact: true }).click();
       assert.equal(await page.getByRole("button", { name: `Add ${app.name}` }).count(), 1, "the inspector must list the real authorized embedded app");
       await page.getByRole("tab", { name: "Layout" }).click();
       await page.getByRole("button", { name: "Use Home template" }).click();
@@ -367,7 +375,7 @@ async function runTarget(name, baseUrl) {
       const frame = page.locator(`#home-desktop-elements iframe[data-app-id="${app.id}"]`);
       await frame.waitFor({ state: "attached" });
       assert.equal(await frame.getAttribute("src"), `/api/apps/${app.id}/frame`, "embedded content must use the authenticated app route");
-      assert.equal(await page.locator(".home-embedded-app .workspace-frame-fallback").getAttribute("href"), app.url, "the approved app must retain a direct external fallback");
+      assert.equal(await page.locator(".home-embedded-app .workspace-frame-fallback").count(), 0, "app embeds must not offer a new-window fallback");
       const desktopGeometry = await page.evaluate(() => {
         const embed = document.querySelector(".home-embedded-app").getBoundingClientRect();
         const calendar = document.querySelector(".home-calendar-grid");
@@ -479,8 +487,7 @@ async function runTarget(name, baseUrl) {
       const embeddedButton = page.locator("#home-app-list button").filter({ hasText: embedded.name });
       await embeddedButton.click();
       await page.locator(`#apps iframe[data-app-id="${embedded.id}"]`).waitFor({ state: "visible", timeout: 20_000 });
-      assert.equal(await page.locator("#apps .frame-open").getAttribute("href"), embedded.url, "blocked embedded apps must offer the authorized app URL as a fallback");
-      assert.equal(await page.locator("#apps .frame-open").getAttribute("rel"), "noopener noreferrer");
+      assert.equal(await page.locator("#apps .frame-open").count(), 0, "launching an app must stay inside the portal");
       const recentCacheUpdated = await page.evaluate(async (id) => {
         const identity = await (await fetch("/api/me")).json();
         const recent = JSON.parse(localStorage.getItem(`hanix-recent-apps:${identity.username}`) || "[]");
@@ -489,12 +496,10 @@ async function runTarget(name, baseUrl) {
       assert.equal(recentCacheUpdated, true, "opening an authorized app must update the recent-app cache");
       await page.locator('button[data-view="home"]').click();
       const external = launchers.find((item) => item.mode === "external");
-      assert.ok(external, "at least one approved app must support the external link flow");
-      const popup = page.waitForEvent("popup");
+      assert.ok(external, "at least one approved app must exercise the in-portal app flow");
       await page.locator("#home-app-list button").filter({ hasText: external.name }).click();
-      const openedPage = await popup;
-      await openedPage.waitForURL((url) => url.origin === new URL(external.url).origin, { timeout: 20_000 });
-      await openedPage.close();
+      await page.locator(`#apps iframe[data-app-id="${external.id}"]`).waitFor({ state: "visible", timeout: 20_000 });
+      assert.equal(new URL(page.url()).hostname, new URL(baseUrl).hostname, "external-mode apps must not open a separate browser window");
       await page.locator('button[data-view="home"]').click();
     });
 
@@ -525,7 +530,9 @@ async function runTarget(name, baseUrl) {
       await page.setViewportSize({ width: 1365, height: 900 });
     });
 
-    await check("admin state and safe validation failure", async () => {
+    if (name === "staging" && authMethod === "local") {
+      diagnostics.checks.push({ name: "admin state and safe validation failure", passed: null, skipped: "isolated local staging has no production fleet administration data" });
+    } else await check("admin state and safe validation failure", async () => {
       const adminLink = page.getByRole("button", { name: /Administration/ });
       assert.equal(await adminLink.count(), 1, "Authentik administrator must receive the admin navigation");
       await adminLink.click();
@@ -611,29 +618,12 @@ async function runTarget(name, baseUrl) {
       await page.waitForFunction(async (expected) => (await (await fetch("/api/preferences")).json()).theme === (expected ? "light" : "dark"), restoreLight);
     });
 
-    await check("late telemetry response after navigation is ignored", async () => {
-      let releaseHistory;
-      let historyStarted;
-      const historyStartedPromise = new Promise((resolve) => { historyStarted = resolve; });
-      const holdHistory = new Promise((resolve) => { releaseHistory = resolve; });
-      await page.route("**/api/status/history?limit=30", async (route) => {
-        historyStarted();
-        await holdHistory;
-        await route.continue();
-      });
-      try {
-        await page.getByRole("button", { name: /Cluster status/ }).click();
-        await historyStartedPromise;
-        await page.locator('button[data-view="home"]').click();
-        const historyResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/status/history");
-        releaseHistory();
-        await historyResponse;
-        await page.waitForTimeout(100);
-        assert.equal(diagnostics.pageErrors.length, 0, "a late telemetry response must not update a removed status view");
-      } finally {
-        releaseHistory();
-        await page.unroute("**/api/status/history?limit=30");
-      }
+    await check("status page excludes the removed history window and Workspaces stays clean", async () => {
+      await page.getByRole("button", { name: /Cluster status/ }).click();
+      await page.getByRole("heading", { name: "Cluster status" }).waitFor();
+      assert.equal(await page.getByText("History window", { exact: false }).count(), 0, "the history window panel is removed");
+      await page.getByRole("button", { name: "Workspaces" }).click();
+      assert.equal(await page.getByText("History window", { exact: false }).count(), 0, "stale status history must not remain on Workspaces");
     });
 
     if (name === "staging" && stagingMutationsEnabled) {
@@ -643,48 +633,72 @@ async function runTarget(name, baseUrl) {
           const response = await fetch("/api/apps");
           return response.ok ? response.json() : [];
         });
-        const appItem = directory.find((item) => item.registryManaged && item.mode === "embedded");
-        assert.ok(appItem, "the staging fixture must include an actual authorized registry web app");
-        let nativeDialogType;
-        const nativeDialogListener = async (dialog) => { nativeDialogType = dialog.type(); await dialog.dismiss(); };
-        page.on("dialog", nativeDialogListener);
-        await page.getByRole("button", { name: "New workspace" }).click();
-        assert.equal(nativeDialogType, undefined, "workspace creation must use an accessible Portal dialog, not a browser prompt");
-        const createWorkspace = page.getByRole("dialog", { name: /new workspace|create workspace/i });
-        await createWorkspace.getByLabel(/workspace name|name/i).fill(temporaryWorkspace);
-        await createWorkspace.getByRole("button", { name: /create|save/i }).click();
-        await page.off("dialog", nativeDialogListener);
-        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
-        await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
-        await page.getByRole("button", { name: /edit workspace/i }).click();
-        await page.getByRole("button", { name: /add element/i }).click();
-        const library = page.getByRole("dialog", { name: /element library|add element/i });
-        await library.getByRole("tab", { name: "Apps" }).click();
-        await library.getByRole("button", { name: new RegExp(appItem.name, "i") }).click();
-        await page.getByRole("button", { name: /configure/i }).last().click();
-        const titleBar = page.getByRole("checkbox", { name: /show title bar/i });
-        await titleBar.uncheck();
-        await page.getByRole("button", { name: /save layout/i }).click();
-        await page.locator(".workspace-element").filter({ hasText: appItem.name }).waitFor();
-        assert.equal(await page.locator(".workspace-element").filter({ hasText: appItem.name }).locator("header").count(), 0,
-          "disabling Show title bar must remove panel chrome in normal view");
+        const appItem = directory.find((item) => item.launchable !== false);
+        assert.ok(appItem, "the staging fixture must include an actual authorized portal app");
+        const created = await page.evaluate(async (name) => {
+          const response = await fetch("/api/workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, layout: [] }) });
+          return response.ok ? response.json() : null;
+        }, temporaryWorkspace);
+        assert.ok(created, "workspace API must accept the user's saved canvas");
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
         await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
-        const persistedElement = page.locator(".workspace-element").filter({ hasText: appItem.name });
-        await persistedElement.waitFor();
-        assert.equal(await persistedElement.locator("header").count(), 0, "title bar preference must persist across refresh");
         await page.getByRole("button", { name: /edit workspace/i }).click();
-        await page.getByRole("button", { name: /add element/i }).click();
-        const widgets = page.getByRole("dialog", { name: /element library|add element/i });
-        await widgets.getByRole("tab", { name: "Widgets" }).click();
+        await page.getByRole("button", { name: "Add app" }).click();
+        const appPicker = page.getByRole("dialog", { name: "Add an application" });
+        await page.screenshot({ path: join(output, "workspace-app-picker-1365x900.png") });
+        const pickerCount = await appPicker.locator(".workspace-picker-item").count();
+        const pickerDebug = await appPicker.evaluate((dialog) => ({ open: dialog.open, kind: dialog.dataset.kind, children: dialog.querySelector(".workspace-picker-list")?.children.length ?? -1, text: dialog.querySelector(".workspace-picker-list")?.textContent ?? "" }));
+        assert.equal(pickerCount, directory.filter((item) => item.launchable !== false).length, `app picker must list the authorized directory (${pickerCount} displayed; ${directory.length} API records; ${JSON.stringify(pickerDebug)})`);
+        await appPicker.getByRole("button", { name: new RegExp(appItem.name, "i") }).click();
+        await appPicker.getByRole("button", { name: "Add to workspace" }).click();
+        const resizeHandle = page.getByRole("button", { name: `Resize ${appItem.name}` });
+        const handleBounds = await resizeHandle.boundingBox();
+        await page.mouse.move(handleBounds.x + handleBounds.width / 2, handleBounds.y + handleBounds.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(handleBounds.x + handleBounds.width / 2 + 180, handleBounds.y + handleBounds.height / 2 + 140, { steps: 4 });
+        await page.mouse.up();
+        const resizedColumn = await page.locator(`.workspace-pane iframe[data-app-id="${appItem.id}"]`).evaluate((frame) => frame.closest(".workspace-pane").style.gridColumn);
+        assert.match(resizedColumn, /span [7-9]/, "dragging the resize grip must change the app pane width");
+        await page.getByRole("button", { name: "Save layout" }).click();
+        await page.locator(`.workspace-pane iframe[data-app-id="${appItem.id}"]`).waitFor();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForSelector('nav[aria-label="Primary navigation"]');
+        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
+        await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+        const persistedElement = page.locator(".workspace-pane").filter({ hasText: appItem.name });
+        await persistedElement.waitFor();
+        assert.equal(await persistedElement.locator("iframe[data-app-id]").count(), 1, "authorized app embed must persist across refresh");
+        await page.screenshot({ path: join(output, "workspace-embedded-app-1365x900.png") });
+        await page.getByRole("button", { name: /edit workspace/i }).click();
+        await page.getByRole("button", { name: "Add widget" }).click();
+        const widgets = page.getByRole("dialog", { name: "Add a widget" });
+        await page.screenshot({ path: join(output, "workspace-widget-picker-1365x900.png") });
         await widgets.getByRole("button", { name: /clock/i }).click();
+        await widgets.getByRole("button", { name: "Add to workspace" }).click();
+        assert.equal(await page.locator(".workspace-pane").count(), 2, "widget picker must add a real widget to the draft canvas");
         await page.getByRole("button", { name: /cancel edits/i }).click();
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
         await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
-        assert.equal(await page.locator(".workspace-element").count(), 1, "Cancel must discard the draft element without mutating persisted layout");
+        await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+        await page.waitForFunction(async (name) => {
+          const response = await fetch("/api/workspaces");
+          const state = response.ok ? await response.json() : { workspaces: [] };
+          return state.workspaces.find((workspace) => workspace.name === name)?.layout.length === 1;
+        }, temporaryWorkspace);
+        await page.locator(".workspace-pane").first().waitFor();
+        assert.equal(await page.locator(".workspace-pane").count(), 1, "Cancel must discard the draft widget without mutating persisted layout");
+        await page.getByRole("button", { name: /edit workspace/i }).click();
+        await page.getByRole("button", { name: "Fill page" }).click();
+        const maximized = page.locator(".workspace-pane.maximized");
+        await maximized.waitFor();
+        const full = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, top: element.getBoundingClientRect().top, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }));
+        const viewportHeight = await page.evaluate(() => window.innerHeight);
+        assert.ok(full.left <= 260 && full.top === 0 && full.height >= viewportHeight - 1, "Fill page must cover the entire app area beside the persistent sidebar");
+        await page.screenshot({ path: join(output, "workspace-fill-page-1365x900.png") });
+        await page.getByRole("button", { name: "Restore pane" }).click();
       });
     } else {
       diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation runs only on isolated staging with PORTAL_BROWSER_MUTATIONS=1" });
