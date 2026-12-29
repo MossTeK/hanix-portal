@@ -501,6 +501,14 @@ function startShell(user) {
     }
     applicationDirectory = directory;
     applicationDirectoryLoaded = true;
+    if (preferencesLoaded && Array.isArray(preferences.homeDesktop)) {
+      const authorizedIds = new Set(directory.map((item) => Number(item.id)));
+      const safeLayout = preferences.homeDesktop.filter((element) => element.type !== "app" || authorizedIds.has(Number(element.appId)));
+      if (safeLayout.length !== preferences.homeDesktop.length) {
+        const cleaned = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: safeLayout }) });
+        if (cleaned.response.ok) preferences = cleaned.body;
+      }
+    }
     const target = document.querySelector("#home-app-list");
     target.replaceChildren();
     directory.forEach((item) => {
@@ -546,10 +554,25 @@ function startShell(user) {
   async function ensureHomeDesktop() {
     if (!preferencesLoaded || !applicationDirectoryLoaded || !document.querySelector("#home-desktop-elements")) return;
     if (homeDesktopLoaded) {
+      const allowedIds = new Set(applicationDirectory.map((item) => Number(item.id)));
+      const savedLayout = Array.isArray(preferences.homeDesktop) ? preferences.homeDesktop : [];
+      const authorizedLayout = savedLayout.filter((element) => element.type !== "app" || allowedIds.has(Number(element.appId)));
+      if (authorizedLayout.length !== savedLayout.length) {
+        const cleaned = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: authorizedLayout }) });
+        if (cleaned.response.ok) preferences = cleaned.body;
+      }
       renderHomeDesktop();
       return;
     }
     homeDesktopLoaded = true;
+    const allowedIds = new Set(applicationDirectory.map((item) => Number(item.id)));
+    if (Array.isArray(preferences.homeDesktop)) {
+      const safeLayout = preferences.homeDesktop.filter((element) => element.type !== "app" || allowedIds.has(Number(element.appId)));
+      if (safeLayout.length !== preferences.homeDesktop.length) {
+        const cleaned = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: safeLayout }) });
+        if (cleaned.response.ok) preferences = cleaned.body;
+      }
+    }
     if (!Array.isArray(preferences.homeDesktop)) {
       const layout = createDefaultHomeDesktop(applicationDirectory);
       const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: layout }) });
@@ -635,9 +658,10 @@ function startShell(user) {
     layout.forEach((element, index) => {
       const pane = document.createElement("article"); pane.className = "workspace-pane home-desktop-pane";
       pane.dataset.homeElement = element.id;
-      pane.style.gridColumn = `${element.x + 1} / span ${element.w}`;
-      pane.style.gridRow = `${element.y + 1} / span ${element.h}`;
+      pane.style.gridColumn = homeEditing ? `${element.x + 1} / span ${element.w}` : `span ${element.w}`;
+      pane.style.gridRow = homeEditing ? `${element.y + 1} / span ${element.h}` : "auto";
       const appItem = element.type === "app" ? applicationDirectory.find((item) => Number(item.id) === element.appId) : null;
+      if (element.type === "app" && !appItem) return;
       const label = element.type === "app" ? appItem?.name ?? "App unavailable" : ({ clock: "Clock", notifications: "Service notifications", rss: "RSS", calendar: "Calendar", grafana: "Grafana panel", cluster: "Cluster status" }[element.widgetType] ?? "Widget");
       pane.classList.toggle("minimized", element.minimized === true);
       pane.classList.toggle("maximized", element.maximized === true);

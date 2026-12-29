@@ -300,6 +300,7 @@ async function runTarget(name, baseUrl) {
           bodyClass: document.body.className,
           heading: document.querySelector("h1")?.textContent?.trim() || "",
           visibleText: document.querySelector("#view")?.innerText?.slice(0, 1500) || "",
+          overflowElements: [...document.querySelectorAll("body *")].map((element) => ({ tag: element.tagName.toLowerCase(), id: element.id || "", className: typeof element.className === "string" ? element.className : "", right: Math.round(element.getBoundingClientRect().right), width: Math.round(element.getBoundingClientRect().width), scrollWidth: element.scrollWidth, clientWidth: element.clientWidth })).filter((element) => element.right > innerWidth + 1 || element.scrollWidth > element.clientWidth + 1).slice(0, 12),
         }));
         diagnostics.viewportAudit.push(layout);
         await page.screenshot({ path: join(output, `home-${width}x${height}.png`), fullPage: true });
