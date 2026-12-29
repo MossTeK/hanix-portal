@@ -95,6 +95,9 @@ function startShell(user) {
   let homeEditing = false;
   let homeDraft = null;
   let homePickerKind = "app";
+  let homeConfiguredIndex = -1;
+  let draggedHomeIndex = -1;
+  let homeInspectorCategory = "all";
   const collapsedFolders = new Set();
   const parkWorkspaceFrames = () => {
     document.querySelectorAll("#workspace-editor iframe[data-workspace-frame], #home-desktop-elements iframe[data-workspace-frame]").forEach((frame) => frameParking.append(frame));
@@ -114,7 +117,7 @@ function startShell(user) {
             ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
               ? `<div class="page-heading"><p class="eyebrow">PERSONAL DESKTOP</p><h1>Workspaces</h1><p class="muted">Arrange apps and tools into saved workspaces.</p></div><div id="workspace-controls" class="workspace-controls"></div><div id="workspace-editor"></div>`
-              : `<div class="page-heading home-heading"><div><p class="eyebrow">PERSONAL DESKTOP</p><h1>Home</h1><p class="muted">Your default desktop. Workspaces are available separately in the sidebar.</p></div><div class="home-actions"><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Recently opened</h2><div id="home-recent-apps" class="app-grid"></div></section><section class="home-desktop" aria-label="Home desktop"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Add to Home</button></div><p class="muted">Grafana requires an existing origin approved by an administrator.</p></form></dialog>`;
+              : `<div class="page-heading home-heading"><div><p class="eyebrow">PERSONAL DESKTOP</p><h1>Home</h1><p class="muted">Your default desktop. Workspaces are available separately in the sidebar.</p></div><div class="home-actions"><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add to Home</h2><p>Browse applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Apply a recommended live dashboard or clear the draft layout.</p><button type="button" data-home-template>Use Home template</button><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
     if (name === "home") {
       homeEditing = false;
       const actions = view.querySelector(".home-actions");
@@ -545,11 +548,19 @@ function startShell(user) {
     return icon;
   }
   function createDefaultHomeDesktop(directory) {
-    return [
+    const layout = [
       { id: "home-clock", type: "widget", widgetType: "clock", config: {}, x: 0, y: 0, w: 4, h: 2 },
       { id: "home-notifications", type: "widget", widgetType: "notifications", config: {}, x: 4, y: 0, w: 8, h: 2 },
-      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 0, y: 2, w: 12, h: 3 },
+      { id: "home-calendar", type: "widget", widgetType: "calendar", config: {}, x: 0, y: 2, w: 7, h: 4 },
+      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 7, y: 2, w: 5, h: 4 },
+      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 0, y: 6, w: 12, h: 3 },
     ];
+    let y = 9;
+    for (const item of directory.filter((app) => app.mode === "embedded").slice(0, 11)) {
+      layout.push({ id: `home-app-${item.id}`, type: "app", appId: Number(item.id), x: 0, y, w: 12, h: 4 });
+      y += 4;
+    }
+    return layout;
   }
   async function ensureHomeDesktop() {
     if (!preferencesLoaded || !applicationDirectoryLoaded || !document.querySelector("#home-desktop-elements")) return;
@@ -598,7 +609,7 @@ function startShell(user) {
     renderHomeDesktop();
     return true;
   }
-  function openHomePicker(kind) {
+  function openHomePicker(kind, selection = {}) {
     const dialog = document.querySelector("#home-element-picker");
     const appChoice = document.querySelector("#home-app-choice");
     const widgetChoice = document.querySelector("#home-widget-choice");
@@ -608,17 +619,22 @@ function startShell(user) {
     appChoice.hidden = kind !== "app";
     widgetChoice.hidden = kind !== "widget";
     const appSelect = appChoice.querySelector("select");
-    appSelect.replaceChildren(...applicationDirectory.map((item) => new Option(item.name, item.id)));
+    appSelect.replaceChildren(...applicationDirectory.filter((item) => item.launchable !== false).map((item) => new Option(`${item.name} · ${item.mode === "embedded" ? "embedded" : "opens directly"}`, item.id)));
+    if (selection.appId) appSelect.value = String(selection.appId);
     appSelect.required = kind === "app";
     const widgetType = widgetChoice.querySelector("select");
+    widgetType.disabled = false;
+    if (selection.widgetType) widgetType.value = selection.widgetType;
     widgetType.required = kind === "widget";
     const needsUrl = kind === "widget" && ["rss", "calendar", "grafana"].includes(widgetType.value);
     urlChoice.hidden = !needsUrl;
-    urlChoice.querySelector("input").required = needsUrl;
+    urlChoice.querySelector("input").required = needsUrl && widgetType.value !== "calendar";
+    urlChoice.querySelector("input").value = "";
     if (kind === "app" && !applicationDirectory.length) {
       document.querySelector("#home-desktop-feedback").textContent = "There are no authorized apps to pin yet.";
       return;
     }
+    dialog.querySelector("h2").textContent = kind === "app" ? "Add an application" : "Add a widget";
     dialog.showModal();
   }
   function renderRecentApps() {
@@ -656,24 +672,29 @@ function startShell(user) {
       return;
     }
     layout.forEach((element, index) => {
-      const pane = document.createElement("article"); pane.className = "workspace-pane home-desktop-pane";
+      const pane = document.createElement("article"); pane.className = `workspace-pane home-desktop-pane${element.type === "app" ? " home-embedded-app" : ""}`;
+      pane.classList.toggle("editing", homeEditing);
       pane.dataset.homeElement = element.id;
-      pane.style.gridColumn = homeEditing ? `${element.x + 1} / span ${element.w}` : `span ${element.w}`;
-      pane.style.gridRow = homeEditing ? `${element.y + 1} / span ${element.h}` : "auto";
+      if (homeEditing) { pane.draggable = true; pane.tabIndex = 0; pane.dataset.homeIndex = String(index); }
+      pane.style.gridColumn = `${element.x + 1} / span ${element.w}`;
+      pane.style.gridRow = `${element.y + 1} / span ${element.h}`;
       const appItem = element.type === "app" ? applicationDirectory.find((item) => Number(item.id) === element.appId) : null;
       if (element.type === "app" && !appItem) return;
       const label = element.type === "app" ? appItem?.name ?? "App unavailable" : ({ clock: "Clock", notifications: "Service notifications", rss: "RSS", calendar: "Calendar", grafana: "Grafana panel", cluster: "Cluster status" }[element.widgetType] ?? "Widget");
       pane.classList.toggle("minimized", element.minimized === true);
       pane.classList.toggle("maximized", element.maximized === true);
-      pane.innerHTML = `<header><strong></strong>${homeEditing ? `<div class="pane-tools"><button type="button" data-home-action="remove" aria-label="Remove element">×</button></div>` : ""}</header><div class="pane-content"></div>`;
+      pane.innerHTML = `<header><strong></strong>${homeEditing ? `<div class="pane-tools"><button type="button" data-home-action="up" aria-label="Move earlier">↑</button><button type="button" data-home-action="down" aria-label="Move later">↓</button><button type="button" data-home-action="smaller" aria-label="Make smaller">−</button><button type="button" data-home-action="larger" aria-label="Make larger">+</button>${element.type === "widget" ? `<button type="button" data-home-action="configure" aria-label="Configure ${label}">⚙</button>` : ""}<button type="button" data-home-action="remove" aria-label="Remove element">×</button></div>` : ""}</header><div class="pane-content"></div>`;
       pane.querySelector("header strong").textContent = label;
       pane.querySelectorAll("[data-home-action]").forEach((button) => {
         button.dataset.index = String(index);
         button.addEventListener("click", async () => {
-          const updated = [...(preferences.homeDesktop ?? [])];
+          if (button.dataset.homeAction === "configure") { openHomeWidgetConfig(index, element); return; }
+          const updated = structuredClone(homeDraft ?? preferences.homeDesktop ?? []);
           if (button.dataset.homeAction === "remove") updated.splice(index, 1);
-          if (button.dataset.homeAction === "minimize") { updated[index].minimized = !updated[index].minimized; if (updated[index].minimized) updated[index].maximized = false; }
-          if (button.dataset.homeAction === "maximize") { updated[index].maximized = !updated[index].maximized; if (updated[index].maximized) updated[index].minimized = false; }
+          if (button.dataset.homeAction === "up" && index > 0) swapHomePositions(updated, index, index - 1);
+          if (button.dataset.homeAction === "down" && index < updated.length - 1) swapHomePositions(updated, index, index + 1);
+          if (button.dataset.homeAction === "smaller") { updated[index].w = Math.max(1, updated[index].w - 1); updated[index].h = Math.max(1, updated[index].h - 1); }
+          if (button.dataset.homeAction === "larger") { updated[index].w = Math.min(12 - updated[index].x, updated[index].w + 1); updated[index].h = Math.min(48 - updated[index].y, updated[index].h + 1); }
           await saveHomeDesktop(updated);
         });
       });
@@ -689,7 +710,7 @@ function startShell(user) {
             workspaceFrames.set(frameKey, frame);
           }
           content.append(frame);
-          const fallback = document.createElement("a"); fallback.className = "workspace-frame-fallback"; fallback.href = appItem.url; fallback.target = "_blank"; fallback.rel = "noopener noreferrer"; fallback.textContent = `Open ${appItem.name} in a new tab`; content.append(fallback);
+          const fallback = document.createElement("a"); fallback.className = "workspace-frame-fallback"; fallback.href = appItem.url; fallback.target = "_blank"; fallback.rel = "noopener noreferrer"; fallback.textContent = `Open ${appItem.name} in a new tab`; fallback.setAttribute("aria-label", `Open ${appItem.name} in a new tab if the embedded app is unavailable`); content.append(fallback);
         } else {
           const shortcut = document.createElement("button"); shortcut.type = "button"; shortcut.className = "home-app-shortcut";
           const icon = createAppIcon(appItem);
@@ -740,6 +761,13 @@ function startShell(user) {
       return;
     }
     if (["rss", "calendar"].includes(element.widgetType)) {
+      if (!element.config?.url) {
+        if (element.widgetType === "calendar") { renderLocalCalendar(content); return; }
+        const empty = document.createElement("div"); empty.className = "widget-empty";
+        const title = document.createElement("strong"); title.textContent = "RSS updates";
+        const detail = document.createElement("p"); detail.textContent = "Add an HTTPS feed in edit mode to see its current entries.";
+        empty.append(title, detail); content.append(empty); return;
+      }
       const loading = document.createElement("p"); loading.className = "muted"; loading.textContent = `Loading ${element.widgetType}…`; content.append(loading);
       loadRemoteWidget(element, content);
       return;
@@ -749,6 +777,108 @@ function startShell(user) {
       return;
     }
     const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = "This widget type is not supported."; content.append(empty);
+  }
+  function renderLocalCalendar(content, month = new Date()) {
+    const year = month.getFullYear(); const monthIndex = month.getMonth();
+    const firstWeekday = (new Date(year, monthIndex, 1).getDay() + 6) % 7;
+    const days = new Date(year, monthIndex + 1, 0).getDate();
+    const today = new Date();
+    const header = document.createElement("div"); header.className = "home-calendar-heading";
+    const title = document.createElement("strong"); title.textContent = month.toLocaleDateString([], { month: "long", year: "numeric" });
+    const controls = document.createElement("div"); controls.className = "home-calendar-controls";
+    for (const [delta, label] of [[-1, "Previous month"], [1, "Next month"]]) {
+      const button = document.createElement("button"); button.type = "button"; button.setAttribute("aria-label", label); button.textContent = delta < 0 ? "‹" : "›";
+      button.addEventListener("click", () => renderLocalCalendar(content, new Date(year, monthIndex + delta, 1))); controls.append(button);
+    }
+    header.append(title, controls);
+    const grid = document.createElement("div"); grid.className = "home-calendar-grid"; grid.setAttribute("role", "grid");
+    for (const label of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) { const weekday = document.createElement("span"); weekday.className = "weekday"; weekday.textContent = label; weekday.setAttribute("role", "columnheader"); grid.append(weekday); }
+    for (let cell = 0; cell < Math.ceil((firstWeekday + days) / 7) * 7; cell++) {
+      const date = cell - firstWeekday + 1; const day = document.createElement("span"); day.setAttribute("role", "gridcell");
+      if (date > 0 && date <= days) { day.textContent = String(date); if (year === today.getFullYear() && monthIndex === today.getMonth() && date === today.getDate()) day.className = "today"; }
+      else { day.setAttribute("aria-hidden", "true"); }
+      grid.append(day);
+    }
+    content.replaceChildren(header, grid);
+  }
+  function openHomeWidgetConfig(index, element) {
+    const dialog = document.querySelector("#home-element-picker");
+    const appChoice = document.querySelector("#home-app-choice"); const widgetChoice = document.querySelector("#home-widget-choice"); const urlChoice = document.querySelector("#home-widget-url-choice");
+    if (!dialog || !widgetChoice || !urlChoice) return;
+    homePickerKind = "configure-widget"; homeConfiguredIndex = index;
+    appChoice.hidden = true; widgetChoice.hidden = false; widgetChoice.querySelector("select").value = element.widgetType; widgetChoice.querySelector("select").disabled = true;
+    const needsUrl = ["rss", "calendar", "grafana"].includes(element.widgetType);
+    urlChoice.hidden = !needsUrl; const input = urlChoice.querySelector("input"); input.required = needsUrl && element.widgetType !== "calendar"; input.value = element.config?.url ?? "";
+    dialog.querySelector("h2").textContent = `Configure ${element.widgetType}`;
+    dialog.showModal();
+  }
+  function swapHomePositions(layout, firstIndex, secondIndex) {
+    const first = layout[firstIndex]; const second = layout[secondIndex];
+    for (const key of ["x", "y", "w", "h"]) [first[key], second[key]] = [second[key], first[key]];
+  }
+  function addHomeElement(type, { appId, widgetType, config = {} } = {}) {
+    const layout = structuredClone(homeDraft ?? preferences.homeDesktop ?? []);
+    if (type === "app" && layout.some((element) => element.type === "app" && Number(element.appId) === Number(appId))) {
+      document.querySelector("#home-desktop-feedback").textContent = "That app is already on Home.";
+      return;
+    }
+    const y = layout.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0);
+    if (y + 3 > 48 || layout.length >= 16) {
+      document.querySelector("#home-desktop-feedback").textContent = "The Home canvas is full. Remove an element or make room first.";
+      return;
+    }
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const element = type === "app"
+      ? { id: `home-app-${suffix}`, type, appId: Number(appId), x: 0, y, w: 6, h: 3 }
+      : { id: `home-widget-${suffix}`, type: "widget", widgetType, config, x: 0, y, w: widgetType === "calendar" ? 7 : 6, h: 3 };
+    saveHomeDesktop([...layout, element]);
+  }
+  function renderHomeInspector() {
+    const target = document.querySelector("#home-inspector-elements");
+    if (!target) return;
+    const query = (document.querySelector("#home-inspector-search")?.value ?? "").trim().toLowerCase();
+    const apps = applicationDirectory.filter((item) => item.launchable !== false && homeInspectorCategory !== "widgets" && (homeInspectorCategory !== "embeds" || item.mode === "embedded") && `${item.name} ${item.description ?? ""}`.toLowerCase().includes(query));
+    const widgetItems = [
+      { type: "clock", title: "Clock", description: "Current date and time" },
+      { type: "calendar", title: "Calendar", description: "Current month or a configured iCalendar feed" },
+      { type: "notifications", title: "Notifications", description: "Live HaNix application warnings" },
+      { type: "rss", title: "RSS", description: "Entries from an HTTPS feed" },
+      { type: "cluster", title: "Cluster health", description: "Live node and service status" },
+      { type: "grafana", title: "Grafana panel", description: "Administrator-approved Grafana origin" },
+    ].filter((item) => homeInspectorCategory !== "applications" && homeInspectorCategory !== "embeds" && `${item.title} ${item.description}`.toLowerCase().includes(query));
+    target.replaceChildren();
+    const categories = document.createElement("div"); categories.className = "home-inspector-categories"; categories.setAttribute("role", "group"); categories.setAttribute("aria-label", "Filter elements");
+    for (const [value, label] of [["all", "All"], ["applications", "Apps"], ["widgets", "Widgets"], ["embeds", "Embeds"]]) {
+      const button = document.createElement("button"); button.type = "button"; button.textContent = label; button.setAttribute("aria-pressed", String(homeInspectorCategory === value));
+      button.addEventListener("click", () => { homeInspectorCategory = value; renderHomeInspector(); }); categories.append(button);
+    }
+    target.append(categories);
+    const makeGroup = (title, items, kind) => {
+      if (!items.length) return;
+      const group = document.createElement("section"); group.className = "home-inspector-group";
+      const heading = document.createElement("h3"); heading.textContent = title; group.append(heading);
+      for (const item of items) {
+        const row = document.createElement("article"); row.className = "home-inspector-item";
+        const info = document.createElement("div"); info.className = "home-inspector-item-info";
+        if (kind === "app") info.append(createAppIcon(item));
+        else { const icon = document.createElement("span"); icon.className = "home-inspector-icon"; icon.textContent = ({ calendar: "▦", clock: "◷", notifications: "♧", rss: "◉", cluster: "◫", grafana: "▥" })[item.type] ?? "▦"; info.append(icon); }
+        const labels = document.createElement("span"); labels.className = "home-inspector-item-labels";
+        const name = document.createElement("strong"); name.textContent = item.name ?? item.title;
+        const detail = document.createElement("small"); detail.textContent = kind === "app" ? (item.mode === "embedded" ? "Approved app embed" : "Opens directly") : item.description;
+        labels.append(name, detail); info.append(labels);
+        const add = document.createElement("button"); add.type = "button"; add.textContent = "Add"; add.setAttribute("aria-label", `Add ${item.name ?? item.title}`);
+        add.addEventListener("click", () => {
+          if (kind === "app") return addHomeElement("app", { appId: item.id });
+          if (item.type === "rss" || item.type === "grafana") return openHomePicker("widget", { widgetType: item.type });
+          addHomeElement("widget", { widgetType: item.type });
+        });
+        row.append(info, add); group.append(row);
+      }
+      target.append(group);
+    };
+    makeGroup(homeInspectorCategory === "embeds" ? "Approved app embeds" : "Applications", apps, "app");
+    makeGroup("Widgets", widgetItems, "widget");
+    if (!apps.length && !widgetItems.length) { const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = query ? "No matching Home elements." : "No elements are available in this category."; target.append(empty); }
   }
   const setCollapsed = (value) => {
     document.body.classList.toggle("collapsed", value);
@@ -825,8 +955,13 @@ function startShell(user) {
       editHome.textContent = editing ? "Cancel edits" : "Edit workspace";
       editHome.closest(".home-actions")?.classList.toggle("editing", editing);
       view.querySelector("[data-home-save]")?.remove();
+      const inspector = view.querySelector("#home-inspector");
+      inspector.hidden = !editing;
       if (editing) {
         const save = document.createElement("button"); save.type = "button"; save.dataset.homeSave = ""; save.textContent = "Save layout"; editHome.after(save);
+        homeInspectorCategory = "all";
+        view.querySelector("[data-inspector-tab=elements]").click();
+        renderHomeInspector();
       }
       renderHomeDesktop();
       return;
@@ -836,7 +971,22 @@ function startShell(user) {
       if (!result.response.ok) { const feedback = document.querySelector("#home-desktop-feedback"); if (feedback) feedback.textContent = result.body.error || "Home desktop could not be saved."; return; }
       preferences = result.body; homeDraft = null; homeEditing = false;
       view.querySelector("[data-home-edit]").setAttribute("aria-pressed", "false"); view.querySelector("[data-home-edit]").textContent = "Edit workspace"; view.querySelector("[data-home-save]")?.remove();
+      view.querySelector("#home-inspector").hidden = true;
       view.querySelector(".home-actions")?.classList.remove("editing"); renderHomeDesktop(); return;
+    }
+    if (event.target.closest("[data-home-template]")) {
+      homeDraft = createDefaultHomeDesktop(applicationDirectory);
+      renderHomeDesktop();
+      return;
+    }
+    if (event.target.closest("[data-home-empty]")) { homeDraft = []; renderHomeDesktop(); return; }
+    const inspectorTab = event.target.closest("[data-inspector-tab]");
+    if (inspectorTab) {
+      const elements = view.querySelector("#home-inspector-elements"); const layout = view.querySelector("#home-inspector-layout");
+      const isElements = inspectorTab.dataset.inspectorTab === "elements";
+      view.querySelectorAll("[data-inspector-tab]").forEach((button) => button.setAttribute("aria-selected", String(button === inspectorTab)));
+      elements.hidden = !isElements; layout.hidden = isElements; view.querySelector(".home-inspector-search").hidden = !isElements;
+      return;
     }
     const homeAdd = event.target.closest("[data-home-add]");
     if (homeAdd) return openHomePicker(homeAdd.dataset.homeAdd);
@@ -853,7 +1003,34 @@ function startShell(user) {
     const needsUrl = ["rss", "calendar", "grafana"].includes(event.target.value);
     const urlField = document.querySelector("#home-widget-url-choice");
     urlField.hidden = !needsUrl;
-    urlField.querySelector("input").required = needsUrl;
+    urlField.querySelector("input").required = needsUrl && event.target.value !== "calendar";
+  });
+  document.querySelector("#view").addEventListener("input", (event) => {
+    if (event.target.id === "home-inspector-search") renderHomeInspector();
+  });
+  document.querySelector("#view").addEventListener("dragstart", (event) => {
+    const pane = event.target.closest(".home-desktop-pane[draggable=true]");
+    if (!pane || !homeEditing) return;
+    draggedHomeIndex = Number(pane.dataset.homeIndex);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", String(draggedHomeIndex));
+    pane.classList.add("dragging");
+  });
+  document.querySelector("#view").addEventListener("dragend", (event) => {
+    event.target.closest(".home-desktop-pane")?.classList.remove("dragging");
+    draggedHomeIndex = -1;
+  });
+  document.querySelector("#view").addEventListener("dragover", (event) => {
+    if (homeEditing && event.target.closest(".home-desktop-pane[draggable=true]")) event.preventDefault();
+  });
+  document.querySelector("#view").addEventListener("drop", async (event) => {
+    const target = event.target.closest(".home-desktop-pane[draggable=true]");
+    const index = Number(target?.dataset.homeIndex);
+    if (!homeEditing || !target || !Number.isInteger(draggedHomeIndex) || draggedHomeIndex < 0 || draggedHomeIndex === index) return;
+    event.preventDefault();
+    const layout = structuredClone(homeDraft ?? preferences.homeDesktop ?? []);
+    swapHomePositions(layout, draggedHomeIndex, index);
+    await saveHomeDesktop(layout);
   });
   document.querySelector("#view").addEventListener("submit", async (event) => {
     if (event.target.id !== "home-element-form") return;
@@ -861,6 +1038,7 @@ function startShell(user) {
     const form = event.target;
     const layout = [...(homeDraft ?? preferences.homeDesktop ?? [])];
     let element;
+    let config = {};
     if (homePickerKind === "app") {
       const appId = Number(new FormData(form).get("appId"));
       if (layout.some((item) => item.type === "app" && item.appId === appId)) {
@@ -870,15 +1048,20 @@ function startShell(user) {
       element = { id: `home-app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId };
     } else {
       const data = new FormData(form);
-      const widgetType = String(data.get("widgetType"));
-      const config = ["rss", "calendar", "grafana"].includes(widgetType) ? { url: String(data.get("url")).trim() } : {};
+      const widgetType = homePickerKind === "configure-widget" ? layout[homeConfiguredIndex]?.widgetType : String(data.get("widgetType"));
+      const url = String(data.get("url") ?? "").trim();
+      config = ["rss", "calendar", "grafana"].includes(widgetType) && url ? { url } : {};
       element = { id: `home-widget-${crypto.randomUUID().slice(0, 8)}`, type: "widget", widgetType, config };
     }
+    if (homePickerKind === "configure-widget") {
+      if (!layout[homeConfiguredIndex] || layout[homeConfiguredIndex].type !== "widget") return;
+      layout[homeConfiguredIndex].config = config;
+      if (await saveHomeDesktop(layout)) { document.querySelector("#home-element-picker").close(); homeConfiguredIndex = -1; }
+      return;
+    }
     const index = layout.length;
-    element.x = (index % 3) * 4;
-    element.y = Math.floor(index / 3) * 3;
-    element.w = 4;
-    element.h = 3;
+    element.x = 0; element.y = layout.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0); element.w = 6; element.h = 3;
+    if (element.y + element.h > 48) { document.querySelector("#home-desktop-feedback").textContent = "The Home canvas is full. Remove an element or make room first."; return; }
     if (await saveHomeDesktop([...layout, element])) document.querySelector("#home-element-picker").close();
   });
   setCollapsed(localStorage.getItem("hanix-sidebar-collapsed") === "true");

@@ -319,6 +319,33 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.locator("dialog:visible").count(), 0, "normal view must not leave an element editor open");
     });
 
+    await check("Home board template renders live widgets and authorized embeds", async () => {
+      const savedBefore = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
+      await page.getByRole("button", { name: "Edit workspace" }).click();
+      assert.equal(await page.locator("#home-inspector").isVisible(), true, "edit mode must open a dedicated Home inspector");
+      const app = await page.evaluate(async () => (await (await fetch("/api/apps")).json()).find((item) => item.mode === "embedded"));
+      assert.ok(app, "the authorized directory must include an approved embedded app");
+      await page.getByRole("button", { name: "Embeds" }).click();
+      assert.equal(await page.getByRole("button", { name: `Add ${app.name}` }).count(), 1, "the inspector must list the real authorized embedded app");
+      await page.getByRole("tab", { name: "Layout" }).click();
+      await page.getByRole("button", { name: "Use Home template" }).click();
+      await page.locator(".home-calendar-grid").waitFor();
+      assert.ok(await page.locator(".home-calendar-grid [role=gridcell]").count() >= 28, "calendar days must be generated from the current month");
+      const calendarMonth = await page.locator(".home-calendar-heading strong").innerText();
+      await page.getByRole("button", { name: "Previous month" }).click();
+      assert.notEqual(await page.locator(".home-calendar-heading strong").innerText(), calendarMonth, "calendar month navigation must update its dates");
+      await page.getByRole("button", { name: "Next month" }).click();
+      assert.equal(await page.locator(".home-calendar-heading strong").innerText(), calendarMonth);
+      assert.equal(await page.locator(".home-desktop-pane").filter({ hasText: "RSS updates" }).count(), 1, "the RSS widget must show its real feed setup state when no URL is configured");
+      const frame = page.locator(`#home-desktop-elements iframe[data-app-id="${app.id}"]`);
+      await frame.waitFor({ state: "attached" });
+      assert.equal(await frame.getAttribute("src"), `/api/apps/${app.id}/frame`, "embedded content must use the authenticated app route");
+      assert.equal(await page.locator(".home-embedded-app .workspace-frame-fallback").getAttribute("href"), app.url, "the approved app must retain a direct external fallback");
+      await page.getByRole("button", { name: "Cancel edits" }).click();
+      const savedAfter = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
+      assert.deepEqual(savedAfter, savedBefore, "cancel must discard the template preview without changing saved preferences");
+    });
+
     await check("authorized application directory and denied application route", async () => {
       if (name === "staging" && stagingMutationsEnabled) {
         const nonce = Date.now();

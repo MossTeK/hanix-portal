@@ -7,6 +7,7 @@ import { createServer, isFreshAgentObservation, isKnownStaticAsset, isRegistryIc
 import { IdentityStore } from "../server/auth.js";
 import { PortalStore } from "../server/store.js";
 import { validatePublicUrl } from "../server/widgets.js";
+import { validateWidgetConfig } from "../server/store.js";
 
 function databaseUrl(name) {
   const url = new URL(process.env.HANIX_PORTAL_TEST_ADMIN_URL);
@@ -60,6 +61,12 @@ test("blocks non-HTTPS and local widget sources", async () => {
   await expect(validatePublicUrl("http://example.com/feed.xml")).rejects.toThrow("public HTTPS");
   await expect(validatePublicUrl("https://127.0.0.1/calendar.ics")).rejects.toThrow("private and local");
   await expect(validatePublicUrl("https://portal.local/feed.xml")).rejects.toThrow("private and local");
+});
+
+test("supports an unconfigured native calendar and RSS widget until a feed is added", () => {
+  expect(validateWidgetConfig("calendar", {})).toEqual({});
+  expect(validateWidgetConfig("rss", {})).toEqual({});
+  expect(validateWidgetConfig("calendar", { url: "https://calendar.example.test/feed.ics" })).toEqual({ url: "https://calendar.example.test/feed.ics" });
 });
 
 test("serves only known local Portal assets with their declared MIME types", () => {
@@ -342,9 +349,13 @@ test("persists user-owned workspaces and preferences through server restart", as
     const headers = { cookie, "content-type": "application/json" };
     const blockedFeed = await fetch(`${base}/api/widgets/rss?url=${encodeURIComponent("https://127.0.0.1/feed.xml")}`, { headers: { cookie } });
     expect(blockedFeed.status).toBe(400);
-    const homeDesktop = [{ id: "home-clock", type: "widget", widgetType: "clock", x: 0, y: 0, w: 4, h: 3 }];
+    const homeDesktop = [
+      { id: "home-clock", type: "widget", widgetType: "clock", x: 0, y: 0, w: 4, h: 3 },
+      { id: "home-calendar", type: "widget", widgetType: "calendar", config: {}, x: 0, y: 3, w: 7, h: 4 },
+      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 7, y: 3, w: 5, h: 4 },
+    ];
     const preferences = await fetch(`${base}/api/preferences`, { method: "PUT", headers, body: JSON.stringify({ theme: "dark", homeLayout: "cards", homeDesktop, unexpected: "ignored" }) });
-    const savedHomeDesktop = [{ ...homeDesktop[0], config: {}, minimized: false, maximized: false }];
+    const savedHomeDesktop = homeDesktop.map((item) => ({ ...item, config: item.config ?? {}, minimized: false, maximized: false }));
     expect(await preferences.json()).toEqual({ theme: "dark", homeLayout: "cards", homeDesktop: savedHomeDesktop });
     const invalidHomeDesktop = await fetch(`${base}/api/preferences`, { method: "PUT", headers, body: JSON.stringify({ theme: "dark", homeLayout: "cards", homeDesktop: [{ id: "bad-widget", type: "widget", widgetType: "raw-json", x: 0, y: 0, w: 4, h: 3 }] }) });
     expect(invalidHomeDesktop.status).toBe(400);
