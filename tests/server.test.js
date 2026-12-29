@@ -75,13 +75,14 @@ test("serves only known local Portal assets with their declared MIME types", () 
 test("accepts only local catalog icon paths", () => {
   expect(isRegistryIconPath("/assets/apps/forgejo.svg")).toBe(true);
   expect(isRegistryIconPath("/assets/brand/hanix-mark.png")).toBe(true);
-  for (const icon of ["https://evil.example/icon.svg", "//evil.example/icon.svg", "/favicon.svg", "/assets/apps/light/forgejo.svg", "/assets/../../secret.svg", null]) {
+  expect(isRegistryIconPath("/assets/apps/light/forgejo.svg")).toBe(true);
+  for (const icon of ["https://evil.example/icon.svg", "//evil.example/icon.svg", "/favicon.svg", "/assets/../../secret.svg", null]) {
     expect(isRegistryIconPath(icon)).toBe(false);
   }
 });
 
 test("projects only authorized, routed web catalog apps with registry metadata", async () => {
-  const app = { instanceId: "forgejo", appId: "hanix.forgejo", title: "Forgejo", description: "Git service", icon: "/assets/apps/forgejo.svg", sourceRevision: "abc123", capabilities: { web: true }, web: { enable: true, serveVip: true, domain: "git.example.test" } };
+  const app = { instanceId: "forgejo", appId: "hanix.forgejo", title: "Forgejo", description: "Git service", icon: "/assets/apps/forgejo.svg", lightIcon: "/assets/apps/light/forgejo.svg", sourceRevision: "abc123", capabilities: { web: true }, web: { enable: true, serveVip: true, domain: "git.example.test" } };
   const invalidIcon = { ...app, instanceId: "outline", title: "Outline", icon: "https://evil.example/icon.svg", web: { ...app.web, domain: "docs.example.test" } };
   const database = { ...app, instanceId: "postgresql", capabilities: { web: false }, web: { enable: false, serveVip: false, domain: "" } };
   const now = Date.now() / 1000;
@@ -100,7 +101,7 @@ test("projects only authorized, routed web catalog apps with registry metadata",
   };
   const result = await registryApps({ role: "user" }, identity, ["http://etcd.test:2379"], async () => ({ ok: true, json: async () => payload }));
   expect(result).toHaveLength(1);
-  expect(result[0]).toMatchObject({ id: "grant-1", name: "Forgejo", description: "Git service", icon: "/assets/apps/forgejo.svg", sourceRevision: "abc123", ready: true });
+  expect(result[0]).toMatchObject({ id: "grant-1", name: "Forgejo", title: "Forgejo", description: "Git service", icon: "/assets/apps/forgejo.svg", lightIcon: "/assets/apps/light/forgejo.svg", sourceRevision: "abc123", ready: true, launchable: true });
 });
 
 test("keeps registry icon lookup separate from optional external illustrations", () => {

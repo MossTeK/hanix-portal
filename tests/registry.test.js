@@ -5,9 +5,9 @@ test("discovers generic enabled apps and applies persistent registry ACLs", asyn
   const records = {
     "/hanix/v1/manifest/current": {
       applications: [
-        { instanceId: "ready-app", web: { enable: true, serveVip: true, domain: "ready.example.test" } },
-        { instanceId: "failed-app", web: { enable: true, serveVip: true, domain: "failed.example.test" } },
-        { instanceId: "stale-app", web: { enable: false, serveVip: false } },
+        { instanceId: "ready-app", appId: "hanix.ready-app", title: "Ready App", description: "Ready app fixture", icon: "/assets/apps/forgejo.svg", lightIcon: "/assets/apps/light/forgejo.svg", sourceRevision: "abc123", capabilities: { web: true }, web: { enable: true, serveVip: true, domain: "ready.example.test" } },
+        { instanceId: "failed-app", appId: "hanix.failed-app", title: "Failed App", description: "Failed app fixture", icon: "/assets/apps/outline.svg", lightIcon: "/assets/apps/light/outline.svg", sourceRevision: "abc123", capabilities: { web: true }, web: { enable: true, serveVip: true, domain: "failed.example.test" } },
+        { instanceId: "stale-app", appId: "hanix.stale-app", title: "Stale App", description: "Stale app fixture", icon: "/assets/apps/resume.svg", lightIcon: "/assets/apps/light/resume.svg", sourceRevision: "abc123", capabilities: { web: true }, web: { enable: false, serveVip: false } },
       ],
     },
     "/hanix/v1/assignments/ready-app": { node_id: "slave-a", session_id: "session-a", generation: 8, specDigest: "digest-a", desiredState: "running" },
@@ -27,9 +27,9 @@ test("discovers generic enabled apps and applies persistent registry ACLs", asyn
   const base = `http://127.0.0.1:${server.port}`;
   const admin = await registryApps({ role: "administrator" }, { apps: () => [], syncRegistryApps() {} }, [base]);
   expect(admin.map((app) => [app.name, app.health])).toEqual([
-    ["ready-app", "healthy"],
-    ["failed-app", "blocked"],
-    ["stale-app", "unknown"],
+    ["Ready App", "healthy"],
+    ["Failed App", "blocked"],
+    ["Stale App", "unknown"],
   ]);
   expect(admin[0].nodeId).toBe("slave-a");
 
@@ -38,7 +38,7 @@ test("discovers generic enabled apps and applies persistent registry ACLs", asyn
     { apps: () => [{ name: "Ready", url: "https://ready.example.test/", source: "hanix-registry", registryId: "ready-app", id: 3 }], syncRegistryApps() {} },
     [base],
   );
-  expect(permitted.map((app) => app.name)).toEqual(["Ready"]);
+  expect(permitted.map((app) => app.name)).toEqual(["Ready App"]);
   expect(permitted[0].mode).toBe("external");
 
   const customOnly = await registryApps(
@@ -53,7 +53,7 @@ test("discovers generic enabled apps and applies persistent registry ACLs", asyn
 test("accepts healthy non-web apps without an ingress route", async () => {
   const records = {
     "/hanix/v1/manifest/current": {
-      applications: [{ instanceId: "postgresql", web: { enable: false, serveVip: false } }],
+      applications: [{ instanceId: "postgresql", appId: "hanix.postgresql", title: "PostgreSQL", description: "Relational database service", icon: "/assets/apps/postgresql.svg", lightIcon: "/assets/apps/light/postgresql.svg", sourceRevision: "abc123", capabilities: { web: false }, web: { enable: false, serveVip: false } }],
     },
     "/hanix/v1/assignments/postgresql": { node_id: "node2", session_id: "session-db", generation: 56, specDigest: "digest-db", desiredState: "running" },
     "/hanix/v1/nodes/node2/apps/postgresql": { status: "healthy", ready: true, sessionId: "session-db", generation: 56, specDigest: "digest-db", observedAt: Date.now() / 1000 },
@@ -67,6 +67,8 @@ test("accepts healthy non-web apps without an ingress route", async () => {
   });
   const apps = await registryApps({ role: "administrator" }, { apps: () => [], syncRegistryApps() {} }, [`http://127.0.0.1:${server.port}`]);
   expect(apps).toHaveLength(1);
-  expect(apps[0]).toMatchObject({ name: "postgresql", health: "healthy", nodeId: "node2", generation: 56, ready: true, url: "" });
+  expect(apps[0]).toMatchObject({ name: "PostgreSQL", title: "PostgreSQL", description: "Relational database service", icon: "/assets/apps/postgresql.svg", lightIcon: "/assets/apps/light/postgresql.svg", health: "healthy", nodeId: "node2", generation: 56, ready: true, launchable: false, url: "" });
+  const viewer = await registryApps({ role: "viewer" }, { apps: () => [], syncRegistryApps() {} }, [`http://127.0.0.1:${server.port}`]);
+  expect(viewer).toEqual([]);
   server.stop();
 });
