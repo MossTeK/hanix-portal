@@ -122,7 +122,7 @@ function startShell(user) {
             ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
               ? `<div class="page-heading"><p class="eyebrow">PERSONAL DESKTOP</p><h1>Workspaces</h1><p class="muted">Arrange apps and tools into saved workspaces.</p></div><div id="workspace-controls" class="workspace-controls"></div><div id="workspace-editor"></div>`
-              : `<div class="page-heading home-heading"><div><p class="eyebrow">PERSONAL DESKTOP</p><h1>Home</h1><p class="muted">Your default desktop. Workspaces are available separately in the sidebar.</p></div><div class="home-actions"><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><div class="home-dashboard-top"><div id="home-clock-slot" class="home-clock-slot" aria-label="Local time and date"></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add to Home</h2><p>Browse applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Apply a recommended live dashboard or clear the draft layout.</p><button type="button" data-home-template>Use Home template</button><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
+              : `<div class="page-heading home-heading"><div><h1>Home</h1></div><div class="home-actions"><div class="home-header-tools"><button type="button" data-home-search-toggle aria-label="Search applications" title="Search applications">${uiIcon("search")}</button><input type="search" data-home-search placeholder="Search applications" aria-label="Search applications" hidden><button type="button" data-home-notifications aria-label="Jump to service notifications" title="Service notifications">${uiIcon("bell")}</button></div><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><div class="home-dashboard-top"><div id="home-clock-slot" class="home-clock-slot" aria-label="Local time and date"></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add to Home</h2><p>Browse applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Apply a recommended live dashboard or clear the draft layout.</p><button type="button" data-home-template>Use Home template</button><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
     if (name === "home") {
       homeEditing = false;
       const actions = view.querySelector(".home-actions");
@@ -906,17 +906,27 @@ function startShell(user) {
     control.setAttribute("aria-label", value ? "Expand sidebar" : "Collapse sidebar");
     control.title = value ? "Expand sidebar" : "Collapse sidebar";
   };
-  const setTheme = (light, persist = true) => {
+  const setTheme = async (light, persist = true) => {
+    const previous = document.body.classList.contains("light");
     document.body.classList.toggle("light", light);
     preferences.theme = light ? "light" : "dark";
     const pendingThemeKey = "hanix-theme-pending";
     if (persist) {
       localStorage.setItem(pendingThemeKey, preferences.theme);
-      request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(preferences), keepalive: true });
+      const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(preferences) });
+      if (!result.response.ok) {
+        document.body.classList.toggle("light", previous);
+        preferences.theme = previous ? "light" : "dark";
+        localStorage.removeItem(pendingThemeKey);
+        return false;
+      }
+      preferences = result.body;
+      localStorage.removeItem(pendingThemeKey);
     }
     document.querySelector("#theme").firstChild.textContent = light
       ? "☼ "
       : "◐ ";
+    return true;
   };
   document.querySelectorAll("nav button[data-view]").forEach((button) =>
     button.addEventListener("click", () => {
@@ -933,7 +943,7 @@ function startShell(user) {
     );
   document
     .querySelector("#theme")
-    .addEventListener("click", () =>
+    .addEventListener("click", async () =>
       setTheme(!document.body.classList.contains("light")),
     );
   document
@@ -964,6 +974,20 @@ function startShell(user) {
     document.querySelector("#profile-feedback").textContent = "Preference saved to your account.";
   });
   document.querySelector("#view").addEventListener("click", async (event) => {
+    const searchToggle = event.target.closest("[data-home-search-toggle]");
+    if (searchToggle) {
+      const input = view.querySelector("[data-home-search]");
+      input.hidden = !input.hidden;
+      if (input.hidden) { input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); }
+      else input.focus();
+      return;
+    }
+    if (event.target.closest("[data-home-notifications]")) {
+      const notifications = [...view.querySelectorAll(".home-desktop-pane")].find((pane) => pane.querySelector("strong")?.textContent === "Service notifications");
+      if (notifications) { notifications.tabIndex = -1; notifications.scrollIntoView({ behavior: "smooth", block: "center" }); }
+      notifications?.focus({ preventScroll: true });
+      return;
+    }
     const editHome = event.target.closest("[data-home-edit]");
     if (editHome) {
       const editing = editHome.getAttribute("aria-pressed") !== "true";
@@ -1015,6 +1039,27 @@ function startShell(user) {
     if (kind === "new") await createWorkspace();
     if (kind === "folder") await createWorkspaceFolder();
     if (kind === "open") { selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === action.dataset.id); workspaceEditing = false; render("workspaces"); }
+  });
+  document.querySelector("#view").addEventListener("input", (event) => {
+    if (!event.target.matches("[data-home-search]")) return;
+    const query = event.target.value.trim().toLocaleLowerCase();
+    document.querySelectorAll("#home-app-list > button, #home-recent-apps > button").forEach((button) => {
+      button.hidden = query !== "" && !button.textContent.toLocaleLowerCase().includes(query);
+    });
+  });
+  document.querySelector("#view").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target.matches("[data-home-search]")) {
+      const query = event.target.value.trim().toLocaleLowerCase();
+      const match = applicationDirectory.find((item) => item.name.toLocaleLowerCase().includes(query));
+      if (match) openApp(match);
+      return;
+    }
+    if (event.key === "Escape" && event.target.matches("[data-home-search]")) {
+      event.target.value = "";
+      event.target.dispatchEvent(new Event("input", { bubbles: true }));
+      event.target.hidden = true;
+      view.querySelector("[data-home-search-toggle]").focus();
+    }
   });
   document.querySelector("#view").addEventListener("change", (event) => {
     if (event.target.name !== "widgetType") return;
@@ -1086,6 +1131,7 @@ function startShell(user) {
   request("/api/preferences").then(async (result) => {
     preferences = result.response.ok ? result.body : {};
     preferencesLoaded = true;
+    document.body.dataset.preferencesLoaded = "true";
     const pendingTheme = localStorage.getItem("hanix-theme-pending");
     if (pendingTheme === "light" || pendingTheme === "dark") {
       const light = pendingTheme === "light";
