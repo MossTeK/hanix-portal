@@ -312,6 +312,7 @@ async function runTarget(name, baseUrl) {
             const embeddedContent = homeFrame.contentFrame().locator("body > *");
             await embeddedContent.first().waitFor({ state: "attached", timeout: 20_000 });
             assert.ok(await embeddedContent.count() > 0, "the mobile Home embed must render its real authorized application content");
+            await page.screenshot({ path: join(output, "home-mobile-embedded-app-390x844.png") });
             await page.evaluate(() => window.scrollTo(0, 0));
           }
         }
