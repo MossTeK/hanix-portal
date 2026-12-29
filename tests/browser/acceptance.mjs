@@ -484,6 +484,7 @@ async function runTarget(name, baseUrl) {
       await page.locator(".page-heading").screenshot({ path: join(output, "status-heading.png") });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator(".page-heading").screenshot({ path: join(output, "status-mobile-heading.png") });
+      assert.equal(await page.locator("#home-app-list button span:last-child").first().evaluate((element) => getComputedStyle(element).display), "none", "mobile authorized-app labels must not overlap the workspace canvas");
       const overflow = await page.evaluate(() => ({
         fits: document.documentElement.scrollWidth <= window.innerWidth,
         elements: [...document.querySelectorAll("body *")]

@@ -557,8 +557,8 @@ function startShell(user) {
       { id: "home-clock", type: "widget", widgetType: "clock", config: {}, x: 0, y: 0, w: 4, h: 2 },
       { id: "home-calendar", type: "widget", widgetType: "calendar", config: {}, x: 0, y: 0, w: 7, h: 5 },
       { id: "home-notifications", type: "widget", widgetType: "notifications", config: {}, x: 7, y: 0, w: 5, h: 5 },
-      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 0, y: 5, w: 5, h: 4 },
-      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 5, y: 5, w: 3, h: 4 },
+      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 0, y: 5, w: 4, h: 4 },
+      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 4, y: 5, w: 4, h: 4 },
     ];
     const embeddedApp = directory.find((app) => app.mode === "embedded");
     if (embeddedApp) layout.push({ id: `home-app-${embeddedApp.id}`, type: "app", appId: Number(embeddedApp.id), x: 8, y: 5, w: 4, h: 5 });
