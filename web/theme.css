@@ -78,7 +78,7 @@ body.light{color-scheme:light;--bg:#fafafa;--panel:#fff;--line:#d8d8d8;--text:#1
 /* Home header and application search follow the approved render. */
 .workspace #view{overflow-x:clip}
 .home-heading{position:sticky;z-index:5;top:0;display:flex;align-items:center;min-height:64px;height:64px;margin:-34px -34px 22px;padding:0 18px;background:#0d0d0d;border-bottom:1px solid var(--line)}
-.home-heading h1{margin:0;font-size:22px;font-weight:650;letter-spacing:-.02em}
+.home-heading{color:#f2f2f2}.home-heading h1{margin:0;color:#f2f2f2;font-size:22px;font-weight:650;letter-spacing:-.02em}
 .home-heading .home-actions{display:flex;align-items:center;gap:14px;margin:0 0 0 auto}
 .home-header-tools{display:flex;align-items:center;gap:10px}
 .home-header-tools button{display:grid;place-items:center;width:38px;height:38px;padding:7px;border:0;border-radius:6px;background:transparent;color:var(--text);cursor:pointer}
@@ -94,5 +94,6 @@ body.light{color-scheme:light;--bg:#fafafa;--panel:#fff;--line:#d8d8d8;--text:#1
 .home-recent .recent-app-tile strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .home-desktop-pane:not(.editing) .workspace-frame-fallback{display:none}
 .home-desktop-pane.editing .workspace-frame-fallback{top:8px;right:8px;bottom:auto}
+button[hidden]{display:none!important}
 @media(max-width:1000px){.home-heading{margin:-20px -14px 16px;padding:0 14px}.home-heading .home-actions{gap:8px}.home-dashboard-top{gap:12px}}
 @media(max-width:700px){.home-heading{position:sticky;top:0;height:auto;min-height:58px;margin:-12px -12px 14px;padding:0 10px}.home-heading .home-actions{gap:2px}.home-header-tools{gap:0}.home-header-tools button{width:34px;height:36px}.home-header-tools input{position:absolute;top:62px;right:8px;width:min(260px,calc(100vw - 84px));box-shadow:0 6px 18px #0008}.home-heading [data-home-edit]{min-width:0;padding:8px 9px;font-size:12px}.home-heading [data-home-save]{padding:8px 9px;font-size:12px}.home-dashboard-top{grid-template-columns:minmax(0,1fr);gap:10px}.home-clock-slot,.home-recent{grid-column:1;min-height:120px}.home-top-clock{min-height:120px}.home-recent .recent-app-tile{min-height:76px}.home-recent #home-recent-apps{grid-template-columns:repeat(3,minmax(0,1fr))}.home-desktop .workspace-elements{grid-auto-rows:auto}.home-calendar-body{grid-template-columns:minmax(0,1fr);gap:12px}.home-calendar-agenda{border-top:1px solid var(--line);border-left:0;padding:12px 4px}.home-heading h1{font-size:20px}}

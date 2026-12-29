@@ -563,6 +563,10 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("button", { name: "Toggle theme" }).click();
       await page.waitForFunction((expected) => document.body.classList.contains("light") !== expected, wasLight);
       const changed = await page.evaluate(() => document.body.classList.contains("light"));
+      const brandPaths = await page.locator(".brand-mark, .brand-wordmark").evaluateAll((images) => images.map((image) => new URL(image.src).pathname));
+      assert.deepEqual(brandPaths, changed
+        ? ["/assets/brand/mark-light.svg", "/assets/brand/wordmark-light.svg"]
+        : ["/assets/brand/mark.svg", "/assets/brand/wordmark.svg"]);
       const stored = await page.evaluate(async () => (await fetch("/api/preferences")).json());
       assert.equal(stored.theme, changed ? "light" : "dark", "theme preference must be saved server-side before navigation");
       await page.reload({ waitUntil: "domcontentloaded" });
