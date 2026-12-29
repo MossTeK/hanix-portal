@@ -102,7 +102,12 @@ function startShell(user) {
   const parkWorkspaceFrames = () => {
     document.querySelectorAll("#workspace-editor iframe[data-workspace-frame], #home-desktop-elements iframe[data-workspace-frame]").forEach((frame) => frameParking.append(frame));
   };
-  const widgetTimer = setInterval(() => document.querySelectorAll("[data-widget-clock]").forEach((target) => { target.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }); }), 1000);
+  const formatClockTime = (date = new Date()) => new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+  const widgetTimer = setInterval(() => {
+    const now = new Date();
+    document.querySelectorAll("[data-widget-clock]").forEach((target) => { target.textContent = formatClockTime(now); });
+    document.querySelectorAll("[data-widget-date]").forEach((target) => { target.textContent = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" }); });
+  }, 1000);
   window.addEventListener("pagehide", () => clearInterval(widgetTimer), { once: true });
   const render = (name) => {
     parkWorkspaceFrames();
@@ -117,7 +122,7 @@ function startShell(user) {
             ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
               ? `<div class="page-heading"><p class="eyebrow">PERSONAL DESKTOP</p><h1>Workspaces</h1><p class="muted">Arrange apps and tools into saved workspaces.</p></div><div id="workspace-controls" class="workspace-controls"></div><div id="workspace-editor"></div>`
-              : `<div class="page-heading home-heading"><div><p class="eyebrow">PERSONAL DESKTOP</p><h1>Home</h1><p class="muted">Your default desktop. Workspaces are available separately in the sidebar.</p></div><div class="home-actions"><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add to Home</h2><p>Browse applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Apply a recommended live dashboard or clear the draft layout.</p><button type="button" data-home-template>Use Home template</button><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
+              : `<div class="page-heading home-heading"><div><p class="eyebrow">PERSONAL DESKTOP</p><h1>Home</h1><p class="muted">Your default desktop. Workspaces are available separately in the sidebar.</p></div><div class="home-actions"><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><div class="home-dashboard-top"><div id="home-clock-slot" class="home-clock-slot" aria-label="Local time and date"></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add to Home</h2><p>Browse applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Apply a recommended live dashboard or clear the draft layout.</p><button type="button" data-home-template>Use Home template</button><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
     if (name === "home") {
       homeEditing = false;
       const actions = view.querySelector(".home-actions");
@@ -550,10 +555,10 @@ function startShell(user) {
   function createDefaultHomeDesktop(directory) {
     const layout = [
       { id: "home-clock", type: "widget", widgetType: "clock", config: {}, x: 0, y: 0, w: 4, h: 2 },
-      { id: "home-notifications", type: "widget", widgetType: "notifications", config: {}, x: 4, y: 0, w: 8, h: 2 },
-      { id: "home-calendar", type: "widget", widgetType: "calendar", config: {}, x: 0, y: 2, w: 7, h: 4 },
-      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 7, y: 2, w: 5, h: 4 },
-      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 0, y: 6, w: 12, h: 3 },
+      { id: "home-calendar", type: "widget", widgetType: "calendar", config: {}, x: 0, y: 0, w: 7, h: 5 },
+      { id: "home-notifications", type: "widget", widgetType: "notifications", config: {}, x: 7, y: 0, w: 5, h: 5 },
+      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 0, y: 5, w: 7, h: 4 },
+      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 7, y: 5, w: 5, h: 4 },
     ];
     let y = 9;
     for (const item of directory.filter((app) => app.mode === "embedded").slice(0, 11)) {
@@ -665,14 +670,18 @@ function startShell(user) {
   function renderHomeDesktop() {
     const target = document.querySelector("#home-desktop-elements");
     if (!target) return;
+    const clockTarget = document.querySelector("#home-clock-slot");
     const layout = Array.isArray(homeEditing ? homeDraft : preferences.homeDesktop) ? (homeEditing ? homeDraft : preferences.homeDesktop) : [];
     target.replaceChildren();
+    clockTarget?.replaceChildren();
     if (!layout.length) {
       const empty = document.createElement("p"); empty.className = "home-desktop-empty"; empty.textContent = "Your desktop is empty. Pin an app or add a widget to get started."; target.append(empty);
       return;
     }
     layout.forEach((element, index) => {
       const pane = document.createElement("article"); pane.className = `workspace-pane home-desktop-pane${element.type === "app" ? " home-embedded-app" : ""}`;
+      const homeClock = element.type === "widget" && element.widgetType === "clock" && clockTarget;
+      pane.classList.toggle("home-top-clock", Boolean(homeClock));
       pane.classList.toggle("editing", homeEditing);
       pane.dataset.homeElement = element.id;
       if (homeEditing) { pane.draggable = true; pane.tabIndex = 0; pane.dataset.homeIndex = String(index); }
@@ -721,14 +730,15 @@ function startShell(user) {
       } else if (element.type === "app") {
         const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "This app is no longer available to your account."; content.append(unavailable);
       } else renderWidgetContent(element, content, applicationDirectory);
-      target.append(pane);
+      if (homeClock) clockTarget.append(pane);
+      else target.append(pane);
     });
   }
   function renderWidgetContent(element, content, directory) {
     if (element.widgetType === "clock") {
       content.innerHTML = '<div class="clock-widget"><span data-widget-date></span><time data-widget-clock></time><span>Local time</span></div>';
       const clock = content.querySelector("[data-widget-clock]");
-      if (clock) clock.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+      if (clock) clock.textContent = formatClockTime();
       const date = content.querySelector("[data-widget-date]");
       if (date) date.textContent = new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" });
       return;
@@ -744,7 +754,13 @@ function startShell(user) {
           const row = document.createElement("div"); row.className = "home-cluster-node";
           const name = document.createElement("strong"); name.textContent = node.hostname || node.endpoint || "Node";
           const status = document.createElement("span"); status.textContent = node.state || "unknown";
-          row.append(name, status); nodes.append(row);
+          const metrics = document.createElement("span"); metrics.className = "home-cluster-metrics";
+          const readings = [];
+          if (Number.isFinite(Number(node.cpuPercent))) readings.push(`CPU ${Math.round(Number(node.cpuPercent))}%`);
+          const memoryUsed = Number(node.memoryBytes); const memoryTotal = Number(node.memoryTotalBytes);
+          if (Number.isFinite(memoryUsed) && Number.isFinite(memoryTotal) && memoryTotal > 0) readings.push(`RAM ${Math.round(memoryUsed / memoryTotal * 100)}%`);
+          metrics.textContent = readings.length ? readings.join(" · ") : "Resource metrics unavailable";
+          row.append(name, status, metrics); nodes.append(row);
         });
         if (!response.ok || !body.nodes?.length) { const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "Live node telemetry is unavailable."; nodes.append(unavailable); }
         content.append(heading, nodes);
@@ -799,7 +815,12 @@ function startShell(user) {
       else { day.setAttribute("aria-hidden", "true"); }
       grid.append(day);
     }
-    content.replaceChildren(header, grid);
+    const body = document.createElement("div"); body.className = "home-calendar-body";
+    const agenda = document.createElement("section"); agenda.className = "home-calendar-agenda";
+    const agendaTitle = document.createElement("strong"); agendaTitle.textContent = `Today · ${today.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}`;
+    const agendaEmpty = document.createElement("p"); agendaEmpty.className = "muted"; agendaEmpty.textContent = "Add an iCalendar feed in edit mode to see upcoming events.";
+    agenda.append(agendaTitle, agendaEmpty); body.append(grid, agenda);
+    content.replaceChildren(header, body);
   }
   function openHomeWidgetConfig(index, element) {
     const dialog = document.querySelector("#home-element-picker");

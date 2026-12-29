@@ -329,8 +329,10 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.getByRole("button", { name: `Add ${app.name}` }).count(), 1, "the inspector must list the real authorized embedded app");
       await page.getByRole("tab", { name: "Layout" }).click();
       await page.getByRole("button", { name: "Use Home template" }).click();
+      await page.locator("#home-clock-slot .home-top-clock").waitFor();
       await page.locator(".home-calendar-grid").waitFor();
       assert.ok(await page.locator(".home-calendar-grid [role=gridcell]").count() >= 28, "calendar days must be generated from the current month");
+      assert.equal(await page.locator(".home-calendar-agenda").count(), 1, "the calendar must reserve an agenda beside the live month grid");
       const calendarMonth = await page.locator(".home-calendar-heading strong").innerText();
       await page.getByRole("button", { name: "Previous month" }).click();
       assert.notEqual(await page.locator(".home-calendar-heading strong").innerText(), calendarMonth, "calendar month navigation must update its dates");
@@ -341,6 +343,31 @@ async function runTarget(name, baseUrl) {
       await frame.waitFor({ state: "attached" });
       assert.equal(await frame.getAttribute("src"), `/api/apps/${app.id}/frame`, "embedded content must use the authenticated app route");
       assert.equal(await page.locator(".home-embedded-app .workspace-frame-fallback").getAttribute("href"), app.url, "the approved app must retain a direct external fallback");
+      if (!new URL(app.url).hostname.endsWith(".example.test")) {
+        await frame.scrollIntoViewIfNeeded();
+        const hostname = new URL(app.url).hostname;
+        let embeddedFrame = page.frames().find((candidate) => {
+          try { return new URL(candidate.url()).hostname === hostname; } catch { return false; }
+        });
+        for (let attempt = 0; !embeddedFrame && attempt < 40; attempt += 1) {
+          await page.waitForTimeout(500);
+          embeddedFrame = page.frames().find((candidate) => {
+            try { return new URL(candidate.url()).hostname === hostname; } catch { return false; }
+          });
+        }
+        assert.ok(embeddedFrame, "the approved production app must load in its iframe");
+        await embeddedFrame.waitForLoadState("load", { timeout: 15_000 });
+        assert.ok(await embeddedFrame.locator("body > *").count() > 0, "the approved production app iframe must contain real page content");
+      }
+      const liveStatus = await page.evaluate(async () => {
+        const response = await fetch("/api/status");
+        const body = response.ok ? await response.json() : {};
+        return (body.nodes || []).filter((node) => Number.isFinite(node.cpuPercent) && Number.isFinite(node.memoryBytes) && Number.isFinite(node.memoryTotalBytes) && node.memoryTotalBytes > 0).length;
+      });
+      await page.waitForFunction(() => [...document.querySelectorAll(".home-cluster-metrics")].some((item) => item.textContent.includes("CPU ") || item.textContent.includes("Resource metrics unavailable")), null, { timeout: 10_000 });
+      if (liveStatus > 0) assert.match(await page.locator(".home-cluster-metrics").first().innerText(), /CPU .*RAM/, "the cluster widget must show the available live resource readings");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: join(output, "home-template-draft.png") });
       await page.getByRole("button", { name: "Cancel edits" }).click();
       const savedAfter = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
       assert.deepEqual(savedAfter, savedBefore, "cancel must discard the template preview without changing saved preferences");
