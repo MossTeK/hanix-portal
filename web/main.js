@@ -149,33 +149,42 @@ function startShell(user) {
     localStorage.setItem(key, JSON.stringify(entries.slice(0, 5)));
     renderRecentApps();
   };
+  const externalAppFallback = (item) => {
+    const panel = document.createElement("section");
+    panel.className = "app-frame-message";
+    panel.setAttribute("role", "status");
+    const heading = document.createElement("h2"); heading.textContent = `${item.name} opens separately`;
+    const explanation = document.createElement("p"); explanation.textContent = "This app is not configured for in-portal embedding. Its frame security policy stays in effect.";
+    const link = document.createElement("a"); link.className = "app-frame-open"; link.href = item.url; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = `Open ${item.name}`;
+    panel.append(heading, explanation, link);
+    return panel;
+  };
   const openApp = (item) => {
     view.hidden = true;
     apps.hidden = false;
     let entry = opened.get(item.id);
     if (!entry) {
-      const frame = document.createElement("iframe");
-      frame.src = `/api/apps/${item.id}/frame`;
-      frame.title = item.name;
-      frame.className = "app-frame";
-      frame.dataset.appId = item.id;
+      const frame = item.mode === "embedded" ? document.createElement("iframe") : externalAppFallback(item);
+      if (item.mode === "embedded") {
+        frame.src = `/api/apps/${item.id}/frame`;
+        frame.title = item.name;
+        frame.className = "app-frame";
+        frame.dataset.appId = item.id;
+      }
       entry = { frame, toolbar: document.createElement("div") };
       entry.toolbar.className = "frame-toolbar";
-      entry.toolbar.innerHTML = `<strong></strong><span class="frame-status">Loading…</span><button class="frame-reload">Reload</button><button class="frame-close">Close</button>`;
+      entry.toolbar.innerHTML = item.mode === "embedded"
+        ? `<strong></strong><span class="frame-status">Loading…</span><button class="frame-reload">Reload</button><button class="frame-close">Close</button>`
+        : `<strong></strong><span class="frame-status">Not configured for embedding</span><button class="frame-close">Close</button>`;
       entry.toolbar.querySelector("strong").textContent = item.name;
-      frame.addEventListener(
-        "load",
-        () =>
-          (entry.toolbar.querySelector(".frame-status").textContent =
-            "Connected"),
-      );
-      frame.addEventListener("error", () => { entry.toolbar.querySelector(".frame-status").textContent = "Unavailable"; });
-      entry.toolbar
-        .querySelector(".frame-reload")
-        .addEventListener("click", () => {
+      if (item.mode === "embedded") {
+        frame.addEventListener("load", () => { entry.toolbar.querySelector(".frame-status").textContent = "Loaded"; });
+        frame.addEventListener("error", () => { entry.toolbar.querySelector(".frame-status").textContent = "Unavailable"; });
+        entry.toolbar.querySelector(".frame-reload").addEventListener("click", () => {
           frame.src = frame.src;
           entry.toolbar.querySelector(".frame-status").textContent = "Loading…";
         });
+      }
       entry.toolbar
         .querySelector(".frame-close")
         .addEventListener("click", () => {
@@ -540,7 +549,9 @@ function startShell(user) {
       { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 0, y: 5, w: 4, h: 4 },
       { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 4, y: 5, w: 4, h: 4 },
     ];
-    const firstAuthorizedApp = directory.find((app) => app.launchable !== false);
+    const firstAuthorizedApp = directory.find((app) => app.registryManaged && app.launchable !== false && app.mode === "embedded")
+      ?? directory.find((app) => app.launchable !== false && app.mode === "embedded")
+      ?? directory.find((app) => app.launchable !== false);
     if (firstAuthorizedApp) layout.push({ id: `home-app-${firstAuthorizedApp.id}`, type: "app", appId: Number(firstAuthorizedApp.id), x: 8, y: 5, w: 4, h: 4 });
     return layout;
   }
@@ -701,6 +712,11 @@ function startShell(user) {
       if (element.maximized) { pane.style.gridColumn = "1 / -1"; pane.style.gridRow = "1 / span 4"; }
       const content = pane.querySelector(".pane-content");
       if (element.type === "app" && appItem) {
+          if (appItem.mode !== "embedded") {
+            content.append(externalAppFallback(appItem));
+            const frameKey = `home:${element.id}`;
+            workspaceFrames.get(frameKey)?.remove(); workspaceFrames.delete(frameKey);
+          } else {
           const frameKey = `home:${element.id}`;
           let frame = workspaceFrames.get(frameKey);
           if (frame && frame.dataset.appId !== String(appItem.id)) { frame.remove(); workspaceFrames.delete(frameKey); frame = null; }
@@ -709,6 +725,7 @@ function startShell(user) {
             workspaceFrames.set(frameKey, frame);
           }
           content.append(frame);
+          }
       } else if (element.type === "app") {
         const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "This app is no longer available to your account."; content.append(unavailable);
       } else renderWidgetContent(element, content, applicationDirectory);
@@ -1208,14 +1225,33 @@ function startShell(user) {
   }
 
   async function createWorkspace() {
-    const name = window.prompt("Workspace name");
-    if (!name?.trim()) return;
-    const result = await request("/api/workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, layout: [] }) });
-    if (!result.response.ok) return window.alert(result.body.error || "Could not create workspace.");
-    const created = result.body;
-    await loadWorkspaces();
-    selectedWorkspace = workspaceState.workspaces.find((workspace) => String(workspace.id) === String(created.id)) ?? created;
-    render("workspaces");
+    const dialog = document.createElement("dialog");
+    dialog.className = "workspace-picker workspace-create-dialog";
+    dialog.setAttribute("aria-labelledby", "workspace-create-title");
+    dialog.innerHTML = '<form><h2 id="workspace-create-title">New workspace</h2><label class="workspace-create-name">Workspace name<input name="name" maxlength="80" required autocomplete="off"></label><div class="workspace-picker-actions"><button type="button" data-create-cancel>Cancel</button><button type="submit">Continue to apps</button></div><p class="muted" role="status"></p></form>';
+    document.body.append(dialog);
+    const form = dialog.querySelector("form");
+    dialog.querySelector("[data-create-cancel]").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = new FormData(form).get("name").trim();
+      if (!name) return;
+      const result = await request("/api/workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, layout: [] }) });
+      if (!result.response.ok) { dialog.querySelector('[role="status"]').textContent = result.body.error || "Could not create workspace."; return; }
+      const created = result.body;
+      await loadWorkspaces();
+      selectedWorkspace = workspaceState.workspaces.find((workspace) => String(workspace.id) === String(created.id)) ?? created;
+      workspaceDraft = structuredClone(selectedWorkspace);
+      workspaceEditing = true;
+      dialog.close();
+      render("workspaces");
+      await loadApps();
+      await renderWorkspace("workspaces");
+      openWorkspacePicker("app", applicationDirectory);
+    });
+    dialog.showModal();
+    dialog.querySelector("input").focus();
   }
 
   async function createWorkspaceFolder() {
@@ -1276,7 +1312,7 @@ function startShell(user) {
     const urlInput = urlField.querySelector("input");
     const feedback = dialog.querySelector('[role="status"]');
     const choices = kind === "app"
-      ? directory.map((item) => ({ type: "app", id: Number(item.id), name: item.name, detail: item.description || item.mode || "HaNix application", icon: createAppIcon(item) }))
+      ? directory.filter((item) => item.launchable !== false && Number.isSafeInteger(Number(item.id))).map((item) => ({ type: "app", id: Number(item.id), name: item.name, detail: `${item.mode === "embedded" ? "Portal embed" : "App frame policy applies"} · ${item.description || "HaNix application"}`, icon: createAppIcon(item) }))
       : [
           ["clock", "Clock", "Local time and date"], ["notifications", "Service notifications", "Current HaNix service events"],
           ["calendar", "Calendar", "Month view and agenda"], ["rss", "RSS feed", "Live feed from an HTTPS URL"],
@@ -1392,17 +1428,22 @@ function startShell(user) {
         const appItem = directory.find((item) => Number(item.id) === element.appId);
         if (appItem) {
           const frameKey = `${selectedWorkspace.id}:${element.id}`;
-          let frame = workspaceFrames.get(frameKey);
-          if (frame && frame.dataset.appId !== String(appItem.id)) {
-            frame.remove();
-            workspaceFrames.delete(frameKey);
-            frame = null;
+          if (appItem.mode !== "embedded") {
+            content.append(externalAppFallback(appItem));
+            workspaceFrames.get(frameKey)?.remove(); workspaceFrames.delete(frameKey);
+          } else {
+            let frame = workspaceFrames.get(frameKey);
+            if (frame && frame.dataset.appId !== String(appItem.id)) {
+              frame.remove();
+              workspaceFrames.delete(frameKey);
+              frame = null;
+            }
+            if (!frame) {
+              frame = document.createElement("iframe"); frame.src = `/api/apps/${appItem.id}/frame`; frame.title = appItem.name; frame.loading = "eager"; frame.referrerPolicy = "no-referrer"; frame.dataset.workspaceFrame = frameKey; frame.dataset.appId = String(appItem.id);
+              workspaceFrames.set(frameKey, frame);
+            }
+            content.append(frame);
           }
-          if (!frame) {
-            frame = document.createElement("iframe"); frame.src = `/api/apps/${appItem.id}/frame`; frame.title = appItem.name; frame.loading = "eager"; frame.referrerPolicy = "no-referrer"; frame.dataset.workspaceFrame = frameKey; frame.dataset.appId = String(appItem.id);
-            workspaceFrames.set(frameKey, frame);
-          }
-          content.append(frame);
         } else {
           const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "This app is no longer available to your account."; content.append(unavailable);
         }
