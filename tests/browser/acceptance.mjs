@@ -293,7 +293,9 @@ async function runTarget(name, baseUrl) {
       diagnostics.viewportAudit = [];
       for (const [width, height] of viewports) {
         await page.setViewportSize({ width, height });
+        if (width > 700 && await page.locator("#home-app-list").isHidden()) await page.locator("#home-apps-toggle").click();
         await page.waitForTimeout(150);
+        if (width > 700) assert.notEqual(await page.locator("#home-app-list button span:last-child").first().evaluate((element) => getComputedStyle(element).display), "none", "desktop authorized-app labels must remain visible beside their icons");
         const layout = await page.evaluate(() => ({
           viewport: { width: innerWidth, height: innerHeight },
           document: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight },
@@ -346,14 +348,18 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.locator(".home-embedded-app .workspace-frame-fallback").getAttribute("href"), app.url, "the approved app must retain a direct external fallback");
       const desktopGeometry = await page.evaluate(() => {
         const embed = document.querySelector(".home-embedded-app").getBoundingClientRect();
+        const calendar = document.querySelector(".home-calendar-grid");
+        const calendarPane = document.querySelector(".home-desktop-pane:has(.home-calendar-grid)").getBoundingClientRect();
+        const lastDay = [...calendar.querySelectorAll('[role="gridcell"]')].filter((cell) => cell.textContent.trim()).at(-1).getBoundingClientRect();
         const rows = [...document.querySelectorAll(".home-cluster-node")].map((row) => {
           const rect = row.getBoundingClientRect();
           const children = [...row.children].map((child) => child.getBoundingClientRect());
           return { x: rect.x, y: rect.y, width: rect.width, separated: children.every((child, index) => index === 0 || children[index - 1].right <= child.left + 1) };
         });
-        return { embed: { top: embed.top, bottom: embed.bottom, height: embed.height }, rows };
+        return { embed: { top: embed.top, bottom: embed.bottom, height: embed.height }, calendarLastDay: { top: lastDay.top, bottom: lastDay.bottom, paneBottom: calendarPane.bottom }, rows };
       });
       assert.ok(desktopGeometry.embed.top < 900 && desktopGeometry.embed.bottom > desktopGeometry.embed.top, "the approved app embed must be visible in the desktop Home viewport");
+      assert.ok(desktopGeometry.calendarLastDay.bottom <= desktopGeometry.calendarLastDay.paneBottom, "the final calendar week must fit inside its pane");
       assert.ok(desktopGeometry.rows.length >= 2 && desktopGeometry.rows.every((row) => Math.abs(row.x - desktopGeometry.rows[0].x) < 1), "live node rows must stack in one readable cluster column");
       assert.ok(desktopGeometry.rows.every((row) => row.separated), "node names, status, and live CPU/RAM readings must not overlap");
       if (!new URL(app.url).hostname.endsWith(".example.test")) {
