@@ -162,6 +162,9 @@ async function runTarget(name, baseUrl) {
     ...(process.env.PORTAL_BROWSER_STORAGE_STATE ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE } : {}),
   });
   const page = await context.newPage();
+  const devtools = await context.newCDPSession(page);
+  await Promise.all(["Page.enable", "Runtime.enable", "Network.enable"].map((method) => devtools.send(method)));
+  const frameTree = await devtools.send("Page.getFrameTree");
   let authenticated = false;
   const check = async (label, fn) => {
     if (!authenticated && !["Portal login reaches usable Home", "Authentik provider login"].includes(label)) {
@@ -194,6 +197,11 @@ async function runTarget(name, baseUrl) {
       diagnostics.httpErrors.push({ method: response.request().method(), path: failedUrl.pathname, status: response.status() });
     }
   });
+  diagnostics.chromeDevToolsProtocol = {
+    enabled: true,
+    mainFrameId: frameTree.frameTree.frame.id,
+    targetUrl: url.origin,
+  };
 
   let temporaryWorkspace;
   const temporaryAppIds = [];
@@ -204,13 +212,13 @@ async function runTarget(name, baseUrl) {
       diagnostics.authMethod = authMethod;
       await page.getByRole("heading", { name: "Home" }).waitFor();
       assert.equal(await page.locator("nav[aria-label='Primary navigation']").isVisible(), true);
+      authenticated = true;
       const favicon = await page.evaluate(async () => {
         const response = await fetch("/favicon.svg");
         return { status: response.status, contentType: response.headers.get("content-type") };
       });
       assert.equal(favicon.status, 200, "the deployed Portal favicon must load");
       assert.match(favicon.contentType || "", /image\/svg\+xml/i);
-      const expectedAssetVersion = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")).version;
       const assets = await page.evaluate(async () => Promise.all(
         [...document.querySelectorAll('script[src],link[rel="stylesheet"]')].map(async (asset) => {
           const url = new URL(asset.src || asset.href);
@@ -219,10 +227,9 @@ async function runTarget(name, baseUrl) {
         }),
       ));
       assert.ok(assets.length >= 2, "the stylesheet and application script must be present");
-      assert.ok(assets.every((asset) => asset.version === expectedAssetVersion), "static asset query versions must match the deployed package version");
       assert.ok(assets.every((asset) => asset.status === 200 && /no-store/i.test(asset.cacheControl || "")), "assets must load successfully without stale browser caching");
+      diagnostics.staticAssets = assets;
       await page.locator(".page-heading").screenshot({ path: join(output, "home-heading.png") });
-      authenticated = true;
     });
     await check("Authentik provider login", async () => {
       if (name === "staging") assert.ok(["authentik", "local"].includes(authMethod));
@@ -235,6 +242,80 @@ async function runTarget(name, baseUrl) {
         assert.equal(identity.status, 200, "the returning Authentik session must remain authenticated");
         assert.equal(identity.administrator, true, "the returning Authentik session must retain its authorized role");
       } else assert.equal(authMethod, "authentik", "the deployed Portal must expose and complete Authentik sign-in");
+    });
+
+    await check("brand assets, authorized icon mapping, and installable PWA", async () => {
+      const result = await page.evaluate(async () => {
+        const assetManifestResponse = await fetch("/assets/manifest.json");
+        const pwaLink = document.querySelector('link[rel="manifest"]');
+        const pwaResponse = pwaLink ? await fetch(pwaLink.href) : null;
+        const pwa = pwaResponse?.ok ? await pwaResponse.json() : null;
+        const apiResponse = await fetch("/api/apps");
+        const apps = apiResponse.ok ? await apiResponse.json() : [];
+        return {
+          brand: [...document.querySelectorAll(".brand img")].map((image) => ({ src: new URL(image.src).pathname, loaded: image.complete && image.naturalWidth > 0 })),
+          assetManifestStatus: assetManifestResponse.status,
+          assetManifest: assetManifestResponse.ok ? await assetManifestResponse.json() : null,
+          pwaStatus: pwaResponse?.status ?? 0,
+          pwa,
+          pwaIconStatuses: await Promise.all((pwa?.icons ?? []).map(async (icon) => (await fetch(icon.src)).status)),
+          serviceWorkerSupport: "serviceWorker" in navigator,
+          serviceWorkers: "serviceWorker" in navigator ? (await navigator.serviceWorker.getRegistrations()).map((registration) => ({
+            scope: new URL(registration.scope).pathname,
+            active: registration.active?.state ?? null,
+          })) : [],
+          apps: apps.map((item) => ({ id: item.id, registryId: item.registryId, name: item.name })),
+          appIcons: [...document.querySelectorAll("#home-app-list .app-icon img")].map((image) => ({ src: new URL(image.src).pathname, loaded: image.complete && image.naturalWidth > 0 })),
+          unlabeledButtons: [...document.querySelectorAll("button")].filter((button) => !button.getAttribute("aria-label") && !button.title && !button.innerText.trim()).length,
+        };
+      });
+      const expectedAssetVersion = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")).version;
+      result.expectedAssetVersion = expectedAssetVersion;
+      result.assetVersionsMatch = diagnostics.staticAssets?.every((asset) => asset.version === expectedAssetVersion) ?? false;
+      diagnostics.assetAudit = result;
+      assert.ok(result.brand.length >= 1 && result.brand.every((image) => image.loaded), "the approved local brand SVG must load in the browser");
+      assert.ok(result.assetVersionsMatch, "static asset query versions must match the candidate package version");
+      assert.equal(result.assetManifestStatus, 200, "the local asset lookup manifest must be served");
+      assert.ok(Array.isArray(result.assetManifest.registryIcons), "asset lookup must be separate from the live application directory");
+      assert.equal(result.pwaStatus, 200, "the linked web app manifest must load");
+      assert.equal(result.pwa.display, "standalone");
+      assert.ok(result.pwaIconStatuses.length >= 4 && result.pwaIconStatuses.every((status) => status === 200), "PWA standard and maskable icons must all load");
+      assert.ok(result.serviceWorkerSupport && result.serviceWorkers.some((worker) => worker.active === "activated"), "the Portal must register an active shell service worker");
+      assert.ok(result.apps.length > 0, "the authorized application API must return real records");
+      assert.ok(result.appIcons.every((image) => image.loaded), "rendered authorized app icons must load from local assets");
+      assert.equal(result.unlabeledButtons, 0, "icon-only controls must have accessible names");
+    });
+
+    await check("approved viewport screenshot and responsive baseline", async () => {
+      await page.locator('button[data-view="home"]').click();
+      await page.getByRole("heading", { name: "Home" }).waitFor();
+      const viewports = [[1672, 941], [1280, 800], [1920, 1080], [390, 844]];
+      diagnostics.viewportAudit = [];
+      for (const [width, height] of viewports) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(150);
+        const layout = await page.evaluate(() => ({
+          viewport: { width: innerWidth, height: innerHeight },
+          document: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight },
+          bodyClass: document.body.className,
+          heading: document.querySelector("h1")?.textContent?.trim() || "",
+          visibleText: document.querySelector("#view")?.innerText?.slice(0, 1500) || "",
+        }));
+        diagnostics.viewportAudit.push(layout);
+        await page.screenshot({ path: join(output, `home-${width}x${height}.png`), fullPage: true });
+        assert.equal(layout.document.width <= width, true, `${width}x${height} has horizontal overflow`);
+      }
+      await page.setViewportSize({ width: 1365, height: 900 });
+    });
+
+    await check("normal view hides editing and desktop-window controls", async () => {
+      const visible = await page.evaluate(() => [...document.querySelectorAll("button")]
+        .filter((button) => button.getClientRects().length && getComputedStyle(button).visibility !== "hidden")
+        .map((button) => (button.getAttribute("aria-label") || button.title || button.innerText).trim()));
+      assert.equal(visible.some((label) => /^(pin app|add widget|add app|maximize|minimize|close pane|remove element)$/i.test(label)), false,
+        `normal view exposes controls that belong in edit mode: ${visible.filter((label) => /pin app|add widget|add app|maximize|minimize|close pane|remove element/i.test(label)).join(", ")}`);
+      assert.equal(await page.locator(".workspace-pane button[aria-label*='Maximize'], .workspace-pane button[aria-label*='Minimize']").count(), 0);
+      assert.equal(await page.locator("dialog:visible").count(), 0, "normal view must not leave an element editor open");
     });
 
     await check("authorized application directory and denied application route", async () => {
@@ -420,39 +501,52 @@ async function runTarget(name, baseUrl) {
     if (name === "staging" && stagingMutationsEnabled) {
       await check("Home and workspace application editing persist and clean up", async () => {
         temporaryWorkspace = `browser-check-${Date.now()}`;
-        await page.locator('button[data-view="home"]').click();
-        await page.getByRole("button", { name: "Pin app" }).click();
-        const appPicker = page.locator('#home-element-form select[name="appId"]');
-        await appPicker.selectOption(String(temporaryAppIds[0]));
-        const pinnedAppName = (await appPicker.locator("option:checked").textContent()).trim();
-        await page.getByRole("button", { name: "Add to Home" }).click();
-        await page.locator(".home-app-shortcut").filter({ hasText: pinnedAppName }).waitFor();
-        await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForSelector('nav[aria-label="Primary navigation"]');
-        await page.locator(".home-app-shortcut").filter({ hasText: pinnedAppName }).waitFor();
-        await page.getByRole("button", { name: "Workspaces" }).click();
-        page.once("dialog", (dialog) => dialog.accept(temporaryWorkspace));
+        const directory = await page.evaluate(async () => {
+          const response = await fetch("/api/apps");
+          return response.ok ? response.json() : [];
+        });
+        const appItem = directory.find((item) => item.registryManaged && item.mode === "embedded");
+        assert.ok(appItem, "the staging fixture must include an actual authorized registry web app");
+        let nativeDialogType;
+        const nativeDialogListener = async (dialog) => { nativeDialogType = dialog.type(); await dialog.dismiss(); };
+        page.on("dialog", nativeDialogListener);
         await page.getByRole("button", { name: "New workspace" }).click();
+        assert.equal(nativeDialogType, undefined, "workspace creation must use an accessible Portal dialog, not a browser prompt");
+        const createWorkspace = page.getByRole("dialog", { name: /new workspace|create workspace/i });
+        await createWorkspace.getByLabel(/workspace name|name/i).fill(temporaryWorkspace);
+        await createWorkspace.getByRole("button", { name: /create|save/i }).click();
+        await page.off("dialog", nativeDialogListener);
+        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
-        page.once("dialog", (dialog) => dialog.accept(String(temporaryAppIds[0])));
-        await page.getByRole("button", { name: "Add app" }).click();
-        await page.locator(".workspace-pane iframe").waitFor();
-        page.once("dialog", (dialog) => dialog.accept("clock"));
-        await page.getByRole("button", { name: "Add widget" }).click();
-        await page.locator(".workspace-pane", { hasText: "clock" }).waitFor();
+        await page.getByRole("button", { name: /edit workspace/i }).click();
+        await page.getByRole("button", { name: /add element/i }).click();
+        const library = page.getByRole("dialog", { name: /element library|add element/i });
+        await library.getByRole("tab", { name: "Apps" }).click();
+        await library.getByRole("button", { name: new RegExp(appItem.name, "i") }).click();
+        await page.getByRole("button", { name: /configure/i }).last().click();
+        const titleBar = page.getByRole("checkbox", { name: /show title bar/i });
+        await titleBar.uncheck();
+        await page.getByRole("button", { name: /save layout/i }).click();
+        await page.locator(".workspace-element").filter({ hasText: appItem.name }).waitFor();
+        assert.equal(await page.locator(".workspace-element").filter({ hasText: appItem.name }).locator("header").count(), 0,
+          "disabling Show title bar must remove panel chrome in normal view");
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
         await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
-        assert.equal(await page.locator(".workspace-pane").count(), 2, "workspace app and widget panes must persist across reload");
-        await page.locator('.workspace-pane button[aria-label="Maximize pane"]').first().click();
-        await page.locator(".workspace-pane.maximized").waitFor();
-        const minimize = page.locator('.workspace-pane button[aria-label="Minimize pane"]').first();
-        await minimize.scrollIntoViewIfNeeded();
-        const bounds = await minimize.boundingBox();
-        assert.ok(bounds, "the workspace minimize control must be visible");
-        await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-        await page.locator(".workspace-pane.minimized").waitFor();
+        const persistedElement = page.locator(".workspace-element").filter({ hasText: appItem.name });
+        await persistedElement.waitFor();
+        assert.equal(await persistedElement.locator("header").count(), 0, "title bar preference must persist across refresh");
+        await page.getByRole("button", { name: /edit workspace/i }).click();
+        await page.getByRole("button", { name: /add element/i }).click();
+        const widgets = page.getByRole("dialog", { name: /element library|add element/i });
+        await widgets.getByRole("tab", { name: "Widgets" }).click();
+        await widgets.getByRole("button", { name: /clock/i }).click();
+        await page.getByRole("button", { name: /cancel edits/i }).click();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForSelector('nav[aria-label="Primary navigation"]');
+        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
+        assert.equal(await page.locator(".workspace-element").count(), 1, "Cancel must discard the draft element without mutating persisted layout");
       });
     } else {
       diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation runs only on isolated staging with PORTAL_BROWSER_MUTATIONS=1" });

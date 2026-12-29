@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg"><symbol id="house" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+</symbol><symbol id="layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+</symbol><symbol id="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="12" cy="12" r="3" />
+</symbol><symbol id="search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="m21 21-4.34-4.34" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="11" cy="11" r="8" />
+</symbol><symbol id="bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M10.268 21a2 2 0 0 0 3.464 0" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+</symbol><symbol id="circle-user-round" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M17.925 20.056a6 6 0 0 0-11.851.001" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="12" cy="11" r="4" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="12" cy="12" r="10" />
+</symbol><symbol id="chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="m6 9 6 6 6-6" />
+</symbol><symbol id="chevron-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="m15 18-6-6 6-6" />
+</symbol><symbol id="chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="m9 18 6-6-6-6" />
+</symbol><symbol id="menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M4 5h16" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M4 12h16" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M4 19h16" />
+</symbol><symbol id="panel-left-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect xmlns="http://www.w3.org/2000/svg" width="18" height="18" x="3" y="3" rx="2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M9 3v18" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m16 15-3-3 3-3" />
+</symbol><symbol id="panel-left-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect xmlns="http://www.w3.org/2000/svg" width="18" height="18" x="3" y="3" rx="2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M9 3v18" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m14 9 3 3-3 3" />
+</symbol><symbol id="plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M5 12h14" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 5v14" />
+</symbol><symbol id="pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m15 5 4 4" />
+</symbol><symbol id="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M18 6 6 18" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m6 6 12 12" />
+</symbol><symbol id="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M20 6 9 17l-5-5" />
+</symbol><symbol id="ellipsis" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle xmlns="http://www.w3.org/2000/svg" cx="12" cy="12" r="1" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="19" cy="12" r="1" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="5" cy="12" r="1" />
+</symbol><symbol id="grip-vertical" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle xmlns="http://www.w3.org/2000/svg" cx="9" cy="12" r="1" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="9" cy="5" r="1" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="9" cy="19" r="1" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="15" cy="12" r="1" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="15" cy="5" r="1" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="15" cy="19" r="1" />
+</symbol><symbol id="move" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M12 2v20" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m15 19-3 3-3-3" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m19 9 3 3-3 3" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M2 12h20" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m5 9-3 3 3 3" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m9 5 3-3 3 3" />
+</symbol><symbol id="layout-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect xmlns="http://www.w3.org/2000/svg" width="7" height="7" x="3" y="3" rx="1" />
+  <rect xmlns="http://www.w3.org/2000/svg" width="7" height="7" x="14" y="3" rx="1" />
+  <rect xmlns="http://www.w3.org/2000/svg" width="7" height="7" x="14" y="14" rx="1" />
+  <rect xmlns="http://www.w3.org/2000/svg" width="7" height="7" x="3" y="14" rx="1" />
+</symbol><symbol id="server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect xmlns="http://www.w3.org/2000/svg" width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect xmlns="http://www.w3.org/2000/svg" width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line xmlns="http://www.w3.org/2000/svg" x1="6" x2="6.01" y1="6" y2="6" />
+  <line xmlns="http://www.w3.org/2000/svg" x1="6" x2="6.01" y1="18" y2="18" />
+</symbol><symbol id="database" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse xmlns="http://www.w3.org/2000/svg" cx="12" cy="5" rx="9" ry="3" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M3 5v14a9 3 0 0 0 18 0V5" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M3 12a9 3 0 0 0 18 0" />
+</symbol><symbol id="hard-drive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M10 16h.01" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M21.946 12.013H2.054" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M6 16h.01" />
+</symbol><symbol id="cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M12 20v2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 2v2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M17 20v2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M17 2v2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M2 12h2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M2 17h2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M2 7h2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M20 12h2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M20 17h2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M20 7h2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M7 20v2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M7 2v2" />
+  <rect xmlns="http://www.w3.org/2000/svg" x="4" y="4" width="16" height="16" rx="2" />
+  <rect xmlns="http://www.w3.org/2000/svg" x="8" y="8" width="8" height="8" rx="1" />
+</symbol><symbol id="memory-stick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M12 12v-2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 18v-2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M16 12v-2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M16 18v-2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M2 11h1.5" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M20 18v-2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M20.5 11H22" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M4 18v-2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M8 12v-2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M8 18v-2" />
+  <rect xmlns="http://www.w3.org/2000/svg" x="2" y="6" width="20" height="10" rx="2" />
+</symbol><symbol id="network" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect xmlns="http://www.w3.org/2000/svg" x="16" y="16" width="6" height="6" rx="1" />
+  <rect xmlns="http://www.w3.org/2000/svg" x="2" y="16" width="6" height="6" rx="1" />
+  <rect xmlns="http://www.w3.org/2000/svg" x="9" y="2" width="6" height="6" rx="1" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 12V8" />
+</symbol><symbol id="activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
+</symbol><symbol id="shield-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m9 12 2 2 4-4" />
+</symbol><symbol id="lock-keyhole" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle xmlns="http://www.w3.org/2000/svg" cx="12" cy="16" r="1" />
+  <rect xmlns="http://www.w3.org/2000/svg" x="3" y="10" width="18" height="12" rx="2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M7 10V7a5 5 0 0 1 10 0v3" />
+</symbol><symbol id="users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M16 3.128a4 4 0 0 1 0 7.744" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M22 21v-2a4 4 0 0 0-3-3.87" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="9" cy="7" r="4" />
+</symbol><symbol id="key-round" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</symbol><symbol id="log-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="m16 17 5-5-5-5" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M21 12H9" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+</symbol><symbol id="external-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M15 3h6v6" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M10 14 21 3" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+</symbol><symbol id="calendar-days" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M8 2v3" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M16 2v3" />
+  <rect xmlns="http://www.w3.org/2000/svg" x="3" y="3" width="18" height="18" rx="2" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M3 9h18" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M8 13h.01" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 13h.01" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M16 13h.01" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M8 17h.01" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 17h.01" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M16 17h.01" />
+</symbol><symbol id="clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle xmlns="http://www.w3.org/2000/svg" cx="12" cy="12" r="10" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 6v6l4 2" />
+</symbol><symbol id="rss" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M4 11a9 9 0 0 1 9 9" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M4 4a16 16 0 0 1 16 16" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="5" cy="19" r="1" />
+</symbol><symbol id="book-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M12 5v16" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z" />
+</symbol><symbol id="mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7" />
+  <rect xmlns="http://www.w3.org/2000/svg" x="2" y="4" width="20" height="16" rx="2" />
+</symbol><symbol id="message-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719" />
+</symbol><symbol id="monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect xmlns="http://www.w3.org/2000/svg" width="20" height="14" x="2" y="3" rx="2" />
+  <line xmlns="http://www.w3.org/2000/svg" x1="8" x2="16" y1="21" y2="21" />
+  <line xmlns="http://www.w3.org/2000/svg" x1="12" x2="12" y1="17" y2="21" />
+</symbol><symbol id="link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m9 15 6-6" />
+</symbol><symbol id="phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" />
+</symbol><symbol id="info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle xmlns="http://www.w3.org/2000/svg" cx="12" cy="12" r="10" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 16v-4" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M12 8h.01" />
+</symbol><symbol id="eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="12" cy="12" r="3" />
+</symbol><symbol id="eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+  <path xmlns="http://www.w3.org/2000/svg" d="m2 2 20 20" />
+</symbol><symbol id="refresh-cw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M21 3v5h-5" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M8 16H3v5" />
+</symbol><symbol id="trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path xmlns="http://www.w3.org/2000/svg" d="M10 11v6" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M14 11v6" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M3 6h18" />
+  <path xmlns="http://www.w3.org/2000/svg" d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+</symbol></svg>

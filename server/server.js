@@ -84,10 +84,21 @@ export function isFreshAgentObservation(resource, now = Date.now()) {
 
 /** Return the MIME type required for each supported Portal asset. */
 export function staticAssetContentType(asset) {
+  if (asset.endsWith(".png")) return "image/png";
+  if (asset.endsWith(".webmanifest")) return "application/manifest+json";
+  if (asset.endsWith(".json")) return "application/json";
   if (asset.endsWith(".js")) return "text/javascript";
   if (asset.endsWith(".css")) return "text/css";
   if (asset.endsWith(".svg")) return "image/svg+xml";
   return "text/html";
+}
+
+/** Serve only the Portal shell and checked-in, public assets. */
+export function isKnownStaticAsset(asset) {
+  return asset === "index.html" || asset === "main.js" || asset === "theme.css"
+    || asset === "favicon.svg"
+    || asset === "assets/manifest.json"
+    || /^assets\/(?:brand|apps|external|ui|pwa)\/[a-z0-9.-]+(?:\/[a-z0-9.-]+)?\.(?:svg|png|webmanifest)$/.test(asset);
 }
 
 async function resourceRecords(endpoint) {
@@ -457,6 +468,7 @@ export async function createServer() {
         try { await identity.saveProvider(await request.json()); await identity.audit(session.username, "identity-provider.save"); return Response.json({ status: "saved" }); } catch (error) { return Response.json({ error: error.message }, { status: 400 }); }
       }
       const asset = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      if (!isKnownStaticAsset(asset)) return new Response("Not found", { status: 404 });
       try {
         const file = await readFile(join(root.pathname, asset));
         return new Response(file, { headers: { "content-type": staticAssetContentType(asset), "cache-control": "no-store, max-age=0" } });

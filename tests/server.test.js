@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import postgres from "postgres";
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, isFreshAgentObservation, parseNodeRecords, staticAssetContentType } from "../server/server.js";
+import { createServer, isFreshAgentObservation, isKnownStaticAsset, parseNodeRecords, staticAssetContentType } from "../server/server.js";
 import { IdentityStore } from "../server/auth.js";
 import { PortalStore } from "../server/store.js";
 import { validatePublicUrl } from "../server/widgets.js";
@@ -57,6 +57,33 @@ test("blocks non-HTTPS and local widget sources", async () => {
   await expect(validatePublicUrl("http://example.com/feed.xml")).rejects.toThrow("public HTTPS");
   await expect(validatePublicUrl("https://127.0.0.1/calendar.ics")).rejects.toThrow("private and local");
   await expect(validatePublicUrl("https://portal.local/feed.xml")).rejects.toThrow("private and local");
+});
+
+test("serves only known local Portal assets with their declared MIME types", () => {
+  expect(isKnownStaticAsset("assets/brand/wordmark.svg")).toBe(true);
+  expect(isKnownStaticAsset("assets/apps/light/vaultwarden.svg")).toBe(true);
+  expect(isKnownStaticAsset("assets/pwa/maskable-512.png")).toBe(true);
+  expect(isKnownStaticAsset("assets/pwa/manifest.webmanifest")).toBe(true);
+  expect(isKnownStaticAsset("assets/pwa/manifest.example.webmanifest")).toBe(true);
+  expect(isKnownStaticAsset("assets/../../secrets.env")).toBe(false);
+  expect(isKnownStaticAsset("assets/unknown/runtime.svg")).toBe(false);
+  expect(staticAssetContentType("assets/pwa/icon-192.png")).toBe("image/png");
+  expect(staticAssetContentType("assets/pwa/manifest.webmanifest")).toBe("application/manifest+json");
+  expect(staticAssetContentType("assets/manifest.json")).toBe("application/json");
+});
+
+test("keeps registry icon lookup separate from optional external illustrations", () => {
+  const assets = JSON.parse(readFileSync(new URL("../web/assets/manifest.json", import.meta.url), "utf8"));
+  expect(assets.registryIcons.map((item) => item.id)).toEqual([
+    "hanix-portal", "authentik", "forgejo", "outline", "postgresql",
+    "vaultwarden", "cloudflared", "pxe", "resume",
+  ]);
+  for (const item of assets.registryIcons) {
+    expect(existsSync(new URL(`../web/${item.icon.slice(1)}`, import.meta.url))).toBe(true);
+    expect(existsSync(new URL(`../web/${item.lightIcon.slice(1)}`, import.meta.url))).toBe(true);
+  }
+  expect(assets.registryIcons.some((item) => item.id === "grafana")).toBe(false);
+  expect(assets.optionalExternalIcons.map((item) => item.id)).toContain("grafana");
 });
 
 test("imports legacy SQLite data once without changing its source", async () => {
