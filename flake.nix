@@ -13,7 +13,7 @@
       packages.${system} = {
         default = pkgs.stdenvNoCC.mkDerivation {
         pname = "hanix-portal";
-        version = "0.3.14";
+        version = "0.3.15";
         src = ./.;
         nativeBuildInputs = [ pkgs.bun ];
         buildPhase = ''
@@ -25,7 +25,7 @@
         installPhase = ''
           mkdir -p $out/lib/hanix-portal/dist $out/bin
           cp -r dist $out/lib/hanix-portal/
-          cp web/index.html web/theme.css web/favicon.svg $out/lib/hanix-portal/dist/
+          cp web/index.html web/theme.css web/service-worker.js web/favicon.svg $out/lib/hanix-portal/dist/
           cp -r web/assets $out/lib/hanix-portal/dist/
           cat > $out/bin/hanix-portal <<EOF
           #!${pkgs.bash}/bin/bash
@@ -52,7 +52,7 @@
         iconAsset = self.packages.${system}.hanixIcon;
         lightIcon = "/assets/apps/light/hanix-portal.svg";
         lightIconAsset = self.packages.${system}.hanixIconLight;
-        version = "0.3.14";
+        version = "0.3.15";
         sourceRevision = self.rev or (self.dirtyRev or "uncommitted");
         systems = [ "x86_64-linux" ];
         capabilities = { web = true; sso = true; storage = true; vip = true; };

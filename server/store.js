@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 const roles = ["administrator", "operator", "viewer"];
-const widgetTypes = ["clock", "rss", "notifications", "calendar", "grafana"];
+const widgetTypes = ["clock", "rss", "notifications", "calendar", "grafana", "cluster"];
 
 /** Own Portal identity, access, and personal workspace data in PostgreSQL. */
 export class PortalStore {

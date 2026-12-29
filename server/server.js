@@ -95,7 +95,7 @@ export function staticAssetContentType(asset) {
 
 /** Serve only the Portal shell and checked-in, public assets. */
 export function isKnownStaticAsset(asset) {
-  return asset === "index.html" || asset === "main.js" || asset === "theme.css"
+  return asset === "index.html" || asset === "main.js" || asset === "theme.css" || asset === "service-worker.js"
     || asset === "favicon.svg"
     || asset === "assets/manifest.json"
     || /^assets\/(?:brand|apps|external|ui|pwa)\/[a-z0-9.-]+(?:\/[a-z0-9.-]+)?\.(?:svg|png|webmanifest)$/.test(asset);
