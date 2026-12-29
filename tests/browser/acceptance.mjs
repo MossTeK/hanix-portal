@@ -560,26 +560,40 @@ async function runTarget(name, baseUrl) {
 
     await check("session preference persists and restores", async () => {
       const wasLight = await page.evaluate(() => document.body.classList.contains("light"));
-      await page.getByRole("button", { name: "Toggle theme" }).click();
-      await page.waitForFunction((expected) => document.body.classList.contains("light") !== expected, wasLight);
-      const changed = await page.evaluate(() => document.body.classList.contains("light"));
+      if (!wasLight) {
+        await page.getByRole("button", { name: "Toggle theme" }).click();
+        await page.waitForFunction(() => document.body.classList.contains("light"));
+        await page.waitForFunction(async () => (await (await fetch("/api/preferences")).json()).theme === "light");
+      }
       const brandPaths = await page.locator(".brand-mark, .brand-wordmark").evaluateAll((images) => images.map((image) => new URL(image.src).pathname));
-      assert.deepEqual(brandPaths, changed
-        ? ["/assets/brand/mark-light.svg", "/assets/brand/wordmark-light.svg"]
-        : ["/assets/brand/mark.svg", "/assets/brand/wordmark.svg"]);
+      assert.deepEqual(brandPaths, ["/assets/brand/mark.svg", "/assets/brand/wordmark.svg"], "brand artwork must stay visible on the dark navigation rail in either theme");
+      const contrast = await page.evaluate(() => ({
+        navigation: getComputedStyle(document.querySelector(".sidebar nav>button")).color,
+        search: getComputedStyle(document.querySelector(".home-header-tools button")).color,
+      }));
+      assert.equal(contrast.navigation, "rgb(194, 194, 194)", "light theme navigation labels must remain readable on the dark rail");
+      assert.equal(contrast.search, "rgb(242, 242, 242)", "light theme header icons must remain readable on the dark header");
+      await page.getByRole("button", { name: "Toggle theme" }).click();
+      await page.waitForFunction(() => !document.body.classList.contains("light"));
+      await page.waitForFunction(async () => (await (await fetch("/api/preferences")).json()).theme === "dark");
       const stored = await page.evaluate(async () => (await fetch("/api/preferences")).json());
-      assert.equal(stored.theme, changed ? "light" : "dark", "theme preference must be saved server-side before navigation");
+      assert.equal(stored.theme, "dark", "theme preference must be saved server-side before navigation");
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.waitForSelector('nav[aria-label="Primary navigation"]');
       await page.waitForFunction(() => document.body.dataset.preferencesLoaded === "true");
-      assert.equal(await page.evaluate(() => document.body.classList.contains("light")), changed);
+      assert.equal(await page.evaluate(() => document.body.classList.contains("light")), false);
       await page.getByRole("button", { name: "Toggle theme" }).click();
-      await page.waitForFunction((expected) => document.body.classList.contains("light") === expected, wasLight);
+      await page.waitForFunction(() => document.body.classList.contains("light"));
       await page.waitForFunction(async (expected) => {
         const response = await fetch("/api/preferences");
         const preferences = await response.json();
         return preferences.theme === (expected ? "light" : "dark");
-      }, wasLight);
+      }, true);
+      if (!wasLight) {
+        await page.getByRole("button", { name: "Toggle theme" }).click();
+        await page.waitForFunction(() => !document.body.classList.contains("light"));
+        await page.waitForFunction(async () => (await (await fetch("/api/preferences")).json()).theme === "dark");
+      }
     });
 
     await check("late telemetry response after navigation is ignored", async () => {

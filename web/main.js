@@ -712,7 +712,7 @@ function startShell(user) {
           let frame = workspaceFrames.get(frameKey);
           if (frame && frame.dataset.appId !== String(appItem.id)) { frame.remove(); workspaceFrames.delete(frameKey); frame = null; }
           if (!frame) {
-            frame = document.createElement("iframe"); frame.src = `/api/apps/${appItem.id}/frame`; frame.title = appItem.name; frame.loading = "lazy"; frame.referrerPolicy = "no-referrer"; frame.dataset.workspaceFrame = frameKey; frame.dataset.appId = String(appItem.id);
+            frame = document.createElement("iframe"); frame.src = `/api/apps/${appItem.id}/frame`; frame.title = appItem.name; frame.loading = "eager"; frame.referrerPolicy = "no-referrer"; frame.dataset.workspaceFrame = frameKey; frame.dataset.appId = String(appItem.id);
             workspaceFrames.set(frameKey, frame);
           }
           content.append(frame);
@@ -913,8 +913,8 @@ function startShell(user) {
     const applyThemeAssets = () => {
       const mark = document.querySelector(".brand-mark");
       const wordmark = document.querySelector(".brand-wordmark");
-      if (mark) mark.src = light ? "/assets/brand/mark-light.svg" : "/assets/brand/mark.svg";
-      if (wordmark) wordmark.src = light ? "/assets/brand/wordmark-light.svg" : "/assets/brand/wordmark.svg";
+      if (mark) mark.src = "/assets/brand/mark.svg";
+      if (wordmark) wordmark.src = "/assets/brand/wordmark.svg";
       renderRecentApps();
       const appList = document.querySelector("#home-app-list");
       appList?.querySelectorAll("button").forEach((button, index) => {
