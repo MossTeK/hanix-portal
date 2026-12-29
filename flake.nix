@@ -10,7 +10,8 @@
         sha256 = "1lk4fyn8cka3gi7fywmg30hav95gf5lgcjwzl765avqgj377175p";
       };
     in {
-      packages.${system}.default = pkgs.stdenvNoCC.mkDerivation {
+      packages.${system} = {
+        default = pkgs.stdenvNoCC.mkDerivation {
         pname = "hanix-portal";
         version = "0.3.14";
         src = ./.;
@@ -32,6 +33,13 @@
           EOF
           chmod +x $out/bin/hanix-portal
         '';
+        };
+        hanixIcon = pkgs.runCommand "hanix-portal-icon" { } ''
+        install -Dm444 ${./web/assets/apps/hanix-portal.svg} "$out/share/hanix/icon.svg"
+        '';
+        hanixIconLight = pkgs.runCommand "hanix-portal-light-icon" { } ''
+        install -Dm444 ${./web/assets/apps/light/hanix-portal.svg} "$out/share/hanix/icon.svg"
+        '';
       };
       nixosModules.default = ./nix/module.nix;
       hanixApps.hanix-portal = {
@@ -40,7 +48,10 @@
         instanceId = "hanix-portal";
         title = "HaNix Portal";
         description = "Secure HaNix portal with Authentik sign-in, application access, and cluster operations.";
-        icon = "/assets/brand/favicon.svg";
+        icon = "/assets/apps/hanix-portal.svg";
+        iconAsset = self.packages.${system}.hanixIcon;
+        lightIcon = "/assets/apps/light/hanix-portal.svg";
+        lightIconAsset = self.packages.${system}.hanixIconLight;
         version = "0.3.14";
         sourceRevision = self.rev or (self.dirtyRev or "uncommitted");
         systems = [ "x86_64-linux" ];

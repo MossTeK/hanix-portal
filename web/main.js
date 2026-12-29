@@ -511,14 +511,18 @@ function startShell(user) {
     icon.className = "app-icon";
     icon.setAttribute("aria-hidden", "true");
     const asset = registryIconAssets.get(String(item.registryId ?? ""));
-    if (!asset) {
+    const catalogPath = document.body.classList.contains("light") ? item.lightIcon : item.icon;
+    const iconPath = typeof catalogPath === "string" && /^\/assets\/(?:apps|brand)\/(?:light\/)?[a-z0-9-]+\.svg$/.test(catalogPath)
+      ? catalogPath
+      : (document.body.classList.contains("light") ? asset?.lightIcon : asset?.icon);
+    if (!iconPath) {
       icon.textContent = item.icon === "grid" ? "▦" : (item.icon || "▦");
       return icon;
     }
     const image = document.createElement("img");
     image.alt = "";
     image.decoding = "async";
-    image.src = document.body.classList.contains("light") ? asset.lightIcon : asset.icon;
+    image.src = iconPath;
     image.addEventListener("error", () => { image.remove(); icon.textContent = "▦"; }, { once: true });
     icon.append(image);
     return icon;

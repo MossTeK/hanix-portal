@@ -101,6 +101,11 @@ export function isKnownStaticAsset(asset) {
     || /^assets\/(?:brand|apps|external|ui|pwa)\/[a-z0-9.-]+(?:\/[a-z0-9.-]+)?\.(?:svg|png|webmanifest)$/.test(asset);
 }
 
+/** Accept only same-origin app icons served by the Portal's local asset pack. */
+export function isRegistryIconPath(icon) {
+  return typeof icon === "string" && /^\/assets\/(?:apps|brand)\/[a-z0-9-]+\.(?:svg|png)$/.test(icon);
+}
+
 async function resourceRecords(endpoint) {
   try {
     const prefix = btoa("/hanix/v1/nodes/");
@@ -136,10 +141,11 @@ export async function registryApps(
   session,
   identity,
   etcdBases = endpoints.map((endpoint) => `http://${endpoint}:2379`),
+  fetchImpl = fetch,
 ) {
   for (const base of etcdBases) {
     try {
-      const response = await fetch(`${base}/v3/kv/range`, {
+      const response = await fetchImpl(`${base}/v3/kv/range`, {
         signal: AbortSignal.timeout(1500), method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ key: btoa("/hanix/v1/"), range_end: btoa("/hanix/v10") }),
       });
@@ -155,11 +161,17 @@ export async function registryApps(
       const visible = await identity.apps(session);
       const administrator = session.role === "administrator";
       return manifest.applications.map((app) => {
+        const domain = app.web?.domain;
+        const icon = app.icon;
+        if (app.capabilities?.web !== true || app.web?.enable !== true || app.web?.serveVip !== true
+          || typeof app.title !== "string" || !app.title.trim()
+          || typeof app.description !== "string" || !app.description.trim()
+          || !isRegistryIconPath(icon)
+          || typeof domain !== "string" || !/^[a-z0-9.-]+$/i.test(domain)) return null;
         const assignment = records.get(`/hanix/v1/assignments/${app.instanceId}`);
         const observed = assignment && records.get(`/hanix/v1/nodes/${assignment.node_id}/apps/${app.instanceId}`);
         const status = records.get(`/hanix/v1/apps/${app.instanceId}/status`);
-        const domain = app.web?.domain;
-        const requiresRoute = app.web?.enable === true && app.web?.serveVip === true;
+        const requiresRoute = true;
         const route = (records.get("/hanix/v1/routes/current")?.routes ?? []).find((entry) => entry.instanceId === app.instanceId);
         const observedAt = observed?.observedAt ?? status?.observedAt ?? null;
         const observedAge = Date.now() / 1000 - observedAt;
@@ -184,9 +196,12 @@ export async function registryApps(
         return {
           id: grant?.id ?? `registry:${app.instanceId}`,
           registryId: app.instanceId,
-          name: grant?.name ?? app.instanceId,
-          description: grant?.description ?? "Registry-managed HaNix application",
-          url: domain ? `https://${domain}/` : "",
+          appId: app.appId,
+          name: app.title,
+          description: app.description,
+          icon,
+          sourceRevision: app.sourceRevision,
+          url: `https://${domain}/`,
           mode: grant?.mode ?? "external",
           source: "hanix-registry",
           enabled: true,
