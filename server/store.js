@@ -530,9 +530,10 @@ function validateLayout(layout) {
   });
 }
 
-function validateWidgetConfig(type, config) {
+export function validateWidgetConfig(type, config) {
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("widget configuration must be an object");
   if (type === "rss" || type === "calendar" || type === "grafana") {
+    if ((type === "rss" || type === "calendar") && !config.url) return {};
     const url = new URL(config.url);
     if (url.protocol !== "https:" || url.username || url.password) throw new Error("widget source must use HTTPS without embedded credentials");
     if (type === "grafana") {
