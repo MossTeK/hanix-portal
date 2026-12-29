@@ -561,7 +561,7 @@ function startShell(user) {
       { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 4, y: 5, w: 4, h: 4 },
     ];
     const embeddedApp = directory.find((app) => app.mode === "embedded");
-    if (embeddedApp) layout.push({ id: `home-app-${embeddedApp.id}`, type: "app", appId: Number(embeddedApp.id), x: 8, y: 5, w: 4, h: 5 });
+    if (embeddedApp) layout.push({ id: `home-app-${embeddedApp.id}`, type: "app", appId: Number(embeddedApp.id), x: 8, y: 5, w: 4, h: 4 });
     return layout;
   }
   async function ensureHomeDesktop() {
