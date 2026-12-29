@@ -353,6 +353,17 @@ async function runTarget(name, baseUrl) {
       assert.equal(apps.status, 200);
       assert.ok(Array.isArray(apps.items));
       assert.ok(apps.items.length >= 2, "the granted user must see at least two authorized applications");
+      const launchers = apps.items.filter((item) => item.launchable !== false);
+      const infrastructureServices = apps.items.filter((item) => item.registryManaged && item.capabilities?.web === false);
+      diagnostics.catalogAudit = {
+        records: apps.items.map(({ registryId, name, title, icon, lightIcon, launchable, url, capabilities }) => ({ registryId, name, title, icon, lightIcon, launchable, url, web: capabilities?.web })),
+        launcherCount: launchers.length,
+        infrastructureCount: infrastructureServices.length,
+      };
+      if (name === "deployed" && (await page.evaluate(async () => (await fetch("/api/me")).json())).role === "administrator") {
+        assert.ok(infrastructureServices.length > 0, "administrators must see registered non-web services");
+        assert.ok(infrastructureServices.every((item) => item.launchable === false && item.url === ""), "headless services must not become launchers");
+      }
       const collapse = page.getByRole("button", { name: "Collapse sidebar" });
       await collapse.click();
       assert.equal(await page.evaluate(() => document.body.classList.contains("collapsed")), true);
@@ -360,15 +371,15 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.evaluate(() => document.body.classList.contains("collapsed")), false);
       await page.locator("#home-apps-toggle").click();
       await page.waitForFunction(() => document.querySelector("#home-app-list")?.hidden === false);
-      assert.equal(await page.locator("#home-app-list button").count(), apps.items.length);
+      assert.equal(await page.locator("#home-app-list button").count(), launchers.length);
       const denied = await page.evaluate(async () => {
         const response = await fetch("/api/apps/2147483647/frame", { redirect: "manual" });
         return response.status;
       });
       assert.equal(denied, 403);
-      const embeddedIndex = apps.items.findIndex((item) => item.mode === "embedded");
+      const embeddedIndex = launchers.findIndex((item) => item.mode === "embedded");
       assert.notEqual(embeddedIndex, -1, "a registered embedded app is required for the navigation check");
-      const embedded = apps.items[embeddedIndex];
+      const embedded = launchers[embeddedIndex];
       const embeddedButton = page.locator("#home-app-list button").filter({ hasText: embedded.name });
       await embeddedButton.click();
       await page.locator(`#apps iframe[data-app-id="${embedded.id}"]`).waitFor({ state: "visible", timeout: 20_000 });
@@ -381,7 +392,7 @@ async function runTarget(name, baseUrl) {
       }, embedded.id);
       assert.equal(recentCacheUpdated, true, "opening an authorized app must update the recent-app cache");
       await page.locator('button[data-view="home"]').click();
-      const external = apps.items.find((item) => item.mode === "external");
+      const external = launchers.find((item) => item.mode === "external");
       assert.ok(external, "at least one approved app must support the external link flow");
       const popup = page.waitForEvent("popup");
       await page.locator("#home-app-list button").filter({ hasText: external.name }).click();
