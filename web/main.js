@@ -557,14 +557,11 @@ function startShell(user) {
       { id: "home-clock", type: "widget", widgetType: "clock", config: {}, x: 0, y: 0, w: 4, h: 2 },
       { id: "home-calendar", type: "widget", widgetType: "calendar", config: {}, x: 0, y: 0, w: 7, h: 5 },
       { id: "home-notifications", type: "widget", widgetType: "notifications", config: {}, x: 7, y: 0, w: 5, h: 5 },
-      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 0, y: 5, w: 7, h: 4 },
-      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 7, y: 5, w: 5, h: 4 },
+      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 0, y: 5, w: 5, h: 4 },
+      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 5, y: 5, w: 3, h: 4 },
     ];
-    let y = 9;
-    for (const item of directory.filter((app) => app.mode === "embedded").slice(0, 11)) {
-      layout.push({ id: `home-app-${item.id}`, type: "app", appId: Number(item.id), x: 0, y, w: 12, h: 4 });
-      y += 4;
-    }
+    const embeddedApp = directory.find((app) => app.mode === "embedded");
+    if (embeddedApp) layout.push({ id: `home-app-${embeddedApp.id}`, type: "app", appId: Number(embeddedApp.id), x: 8, y: 5, w: 4, h: 5 });
     return layout;
   }
   async function ensureHomeDesktop() {
@@ -753,7 +750,7 @@ function startShell(user) {
         (response.ok && Array.isArray(body.nodes) ? body.nodes : []).forEach((node) => {
           const row = document.createElement("div"); row.className = "home-cluster-node";
           const name = document.createElement("strong"); name.textContent = node.hostname || node.endpoint || "Node";
-          const status = document.createElement("span"); status.textContent = node.state || "unknown";
+          const status = document.createElement("span"); status.className = "home-cluster-status"; status.dataset.state = String(node.state || "unknown").toLowerCase(); status.textContent = node.state === "available" ? "Online" : node.state || "Unknown";
           const metrics = document.createElement("span"); metrics.className = "home-cluster-metrics";
           const readings = [];
           if (Number.isFinite(Number(node.cpuPercent))) readings.push(`CPU ${Math.round(Number(node.cpuPercent))}%`);

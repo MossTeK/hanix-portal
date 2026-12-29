@@ -320,6 +320,7 @@ async function runTarget(name, baseUrl) {
     });
 
     await check("Home board template renders live widgets and authorized embeds", async () => {
+      await page.setViewportSize({ width: 1365, height: 900 });
       const savedBefore = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
       await page.getByRole("button", { name: "Edit workspace" }).click();
       assert.equal(await page.locator("#home-inspector").isVisible(), true, "edit mode must open a dedicated Home inspector");
@@ -343,6 +344,18 @@ async function runTarget(name, baseUrl) {
       await frame.waitFor({ state: "attached" });
       assert.equal(await frame.getAttribute("src"), `/api/apps/${app.id}/frame`, "embedded content must use the authenticated app route");
       assert.equal(await page.locator(".home-embedded-app .workspace-frame-fallback").getAttribute("href"), app.url, "the approved app must retain a direct external fallback");
+      const desktopGeometry = await page.evaluate(() => {
+        const embed = document.querySelector(".home-embedded-app").getBoundingClientRect();
+        const rows = [...document.querySelectorAll(".home-cluster-node")].map((row) => {
+          const rect = row.getBoundingClientRect();
+          const children = [...row.children].map((child) => child.getBoundingClientRect());
+          return { x: rect.x, y: rect.y, width: rect.width, separated: children.every((child, index) => index === 0 || children[index - 1].right <= child.left + 1) };
+        });
+        return { embed: { top: embed.top, bottom: embed.bottom, height: embed.height }, rows };
+      });
+      assert.ok(desktopGeometry.embed.top < 900 && desktopGeometry.embed.bottom > desktopGeometry.embed.top, "the approved app embed must be visible in the desktop Home viewport");
+      assert.ok(desktopGeometry.rows.length >= 2 && desktopGeometry.rows.every((row) => Math.abs(row.x - desktopGeometry.rows[0].x) < 1), "live node rows must stack in one readable cluster column");
+      assert.ok(desktopGeometry.rows.every((row) => row.separated), "node names, status, and live CPU/RAM readings must not overlap");
       if (!new URL(app.url).hostname.endsWith(".example.test")) {
         await frame.scrollIntoViewIfNeeded();
         const hostname = new URL(app.url).hostname;
