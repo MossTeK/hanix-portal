@@ -309,10 +309,9 @@ async function runTarget(name, baseUrl) {
           const homeFrame = page.locator("#home-desktop-elements iframe[data-app-id]").first();
           if (await homeFrame.count()) {
             await homeFrame.scrollIntoViewIfNeeded();
-            const frame = await homeFrame.contentFrame();
-            assert.ok(frame, "the mobile Home desktop must retain its authorized embedded application frame");
-            await frame.waitForLoadState("load", { timeout: 20_000 });
-            assert.ok(await frame.locator("body > *").count() > 0, "the mobile Home embed must render its real authorized application content");
+            const embeddedContent = homeFrame.contentFrame().locator("body > *");
+            await embeddedContent.first().waitFor({ state: "attached", timeout: 20_000 });
+            assert.ok(await embeddedContent.count() > 0, "the mobile Home embed must render its real authorized application content");
             await page.evaluate(() => window.scrollTo(0, 0));
           }
         }
