@@ -1,0 +1,417 @@
+{
+  "appIcons": [
+    {
+      "id": "hanix-portal",
+      "name": "HaNix Portal",
+      "source": "User-supplied HaNix sign-in render",
+      "license": {
+        "type": "HaNix original custom vector; user project asset"
+      },
+      "modification": "Clean geometric vector redrawn from approved visual reference."
+    },
+    {
+      "id": "authentik",
+      "name": "Authentik",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/authentik.svg",
+      "upstream": "https://github.com/goauthentik/authentik/blob/2c64f72ebc57dad9789c1fb799dd7cd39003d043/web/icons/icon.svg",
+      "blob_sha": "c1b3eb86397c967e9716a036b9a025c4c563fa68",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": null,
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "forgejo",
+      "name": "Forgejo",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/forgejo.svg",
+      "upstream": "https://codeberg.org/forgejo/meta/raw/branch/readme/branding/logo/forgejo-monochrome.svg",
+      "blob_sha": "5c6119a13dd26a5ce2641fa5cd4c57e23fd8f147",
+      "license": {
+        "type": "CC-BY-SA-4.0",
+        "url": "https://creativecommons.org/licenses/by-sa/4.0/"
+      },
+      "brand_guidelines": "https://codeberg.org/forgejo/meta/src/branch/readme/branding/README.md#logo",
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "outline",
+      "name": "Outline",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/outline.svg",
+      "upstream": "https://www.getoutline.com",
+      "blob_sha": "d38de7ca5d0f7a457f95f0c64f4bf28f9b0d1b33",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": null,
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "postgresql",
+      "name": "PostgreSQL",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/postgresql.svg",
+      "upstream": "https://wiki.postgresql.org/wiki/Logo",
+      "blob_sha": "dcf75b726dee7a67e7d4a4b6067991d7d15c2f02",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": "https://www.postgresql.org/about/policies/trademarks/",
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "vaultwarden",
+      "name": "Vaultwarden",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/vaultwarden.svg",
+      "upstream": "https://github.com/dani-garcia/vaultwarden/blob/44e9e1a58ed37bf4b352bb499fd3e97adcd3b26b/resources/vaultwarden-icon.svg",
+      "blob_sha": "94a2f1a157709f7e810e0487861ae910798ec528",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": null,
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "cloudflared",
+      "name": "Cloudflared",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/cloudflare.svg",
+      "upstream": "https://www.cloudflare.com/logo/",
+      "blob_sha": "a1cf2d6d3da27594b1862e5e9dde12e2629e0361",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": "https://www.cloudflare.com/trademark/",
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "pxe",
+      "name": "PXE",
+      "source": "Original network boot icon",
+      "license": {
+        "type": "HaNix original custom vector; user project asset"
+      },
+      "modification": "Original mark for generic PXE rather than a fictitious product logo."
+    },
+    {
+      "id": "resume",
+      "name": "Resume",
+      "source": "https://github.com/MossTeK/hanix-resume/blob/main/site/favicon.svg",
+      "blob_sha": "1151a2792931b61c483b89cab657d9dd5b29c49e",
+      "license": {
+        "type": "Existing user-owned resume site asset; inherited repository terms"
+      },
+      "modification": "Unmodified."
+    },
+    {
+      "id": "grafana",
+      "name": "Grafana",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/grafana.svg",
+      "upstream": "https://grafana.com",
+      "blob_sha": "a495a662508df1a41d39a6dcf7ed5b84b9deff39",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": null,
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "erpnext",
+      "name": "ERPNext",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/erpnext.svg",
+      "upstream": "https://github.com/frappe/erpnext/blob/924911e74317f95a59f29e9410d4f141020a0411/erpnext/public/images/erpnext-logo.svg",
+      "blob_sha": "6c26e028c9373502caa60c5a0934262dc7b3034e",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": null,
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "prometheus",
+      "name": "Prometheus",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/prometheus.svg",
+      "upstream": "https://prometheus.io",
+      "blob_sha": "32a30255d6992471235663bd187cfc692de1b158",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": null,
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "argocd",
+      "name": "Argo CD",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/argo.svg",
+      "upstream": "https://github.com/cncf/artwork/blob/c2e619cdf85e8bac090ceca7c0834c5cfedf9426/projects/argo/icon/black/argo-icon-black.svg",
+      "blob_sha": "fde6bb799edfbf1209d2acb941018a947a7d8faa",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": null,
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "flux",
+      "name": "Flux",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/flux.svg",
+      "upstream": "https://github.com/cncf/artwork/blob/c2e619cdf85e8bac090ceca7c0834c5cfedf9426/projects/flux/icon/black/flux-icon-black.svg",
+      "blob_sha": "3d7fb5d57ea539d1ab61bec00b113dec2602fb14",
+      "license": {
+        "type": "custom",
+        "url": "https://www.linuxfoundation.org/legal/trademark-usage"
+      },
+      "brand_guidelines": "https://www.cncf.io/brand-guidelines/",
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    },
+    {
+      "id": "ntfy",
+      "name": "ntfy",
+      "source": "https://github.com/simple-icons/simple-icons/blob/develop/icons/ntfy.svg",
+      "upstream": "https://ntfy.sh",
+      "blob_sha": "37b9fa3919139adcadf1843dedc734f261d2c209",
+      "license": {
+        "type": "Not specified in source metadata; check upstream"
+      },
+      "brand_guidelines": null,
+      "modification": "SVG path retained; root fill set to brand color or contrast-neutral fill."
+    }
+  ],
+  "uiIcons": [
+    {
+      "name": "house",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/house.svg",
+      "sha": "10e4097e290fdb2f1f919b264bf4e3095348de7c"
+    },
+    {
+      "name": "layers",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/layers.svg",
+      "sha": "a3b69ae319a8d3036bb5b26f92195bfe337e17bf"
+    },
+    {
+      "name": "settings",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/settings.svg",
+      "sha": "4c6263af909841a3911f41a385021778eacba736"
+    },
+    {
+      "name": "search",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/search.svg",
+      "sha": "03e442a5440cff92c219fe3a3c1f2b0788d30701"
+    },
+    {
+      "name": "bell",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/bell.svg",
+      "sha": "0345ca35bc8cead87cf05857545e24de031e7779"
+    },
+    {
+      "name": "circle-user-round",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/circle-user-round.svg",
+      "sha": "88e5a10aadcbbaf88d495b130673a6a68fbdad9b"
+    },
+    {
+      "name": "chevron-down",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/chevron-down.svg",
+      "sha": "e70d30b88399a721cd5d20d0d26756608cf8c42b"
+    },
+    {
+      "name": "chevron-left",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/chevron-left.svg",
+      "sha": "056d5abc06e44940302c8b2a1912a382ea26b36d"
+    },
+    {
+      "name": "chevron-right",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/chevron-right.svg",
+      "sha": "db62a0c20181edd6173722b2a483e0b85e30f240"
+    },
+    {
+      "name": "menu",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/menu.svg",
+      "sha": "0ec97458f92564242574b65de900afbfd7123715"
+    },
+    {
+      "name": "panel-left-close",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/panel-left-close.svg",
+      "sha": "838834d321276d5c3032151d36791ded06df74f6"
+    },
+    {
+      "name": "panel-left-open",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/panel-left-open.svg",
+      "sha": "f7ad0518b2c373e59b0059245d3912d7548ad267"
+    },
+    {
+      "name": "plus",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/plus.svg",
+      "sha": "41f92bb93eb6626368d71c9884127bbcf7d3ccdf"
+    },
+    {
+      "name": "pencil",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/pencil.svg",
+      "sha": "7384498e8679ff3c60effccb5723ed1672544e27"
+    },
+    {
+      "name": "x",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/x.svg",
+      "sha": "e31794349d3eecea1b3ae8e974b68bb8f4becda7"
+    },
+    {
+      "name": "check",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/check.svg",
+      "sha": "5abe1527434e7b251bde0661f99af96178976d8c"
+    },
+    {
+      "name": "ellipsis",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/ellipsis.svg",
+      "sha": "68456c39be516d1d14aee329ca3b0056ba84d3c5"
+    },
+    {
+      "name": "grip-vertical",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/grip-vertical.svg",
+      "sha": "2cbd8aa425950d822c2cf5d9e5b161bd05b5cb41"
+    },
+    {
+      "name": "move",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/move.svg",
+      "sha": "d78876f71b39c7dd1553a8bdc53c6d3f45aa616c"
+    },
+    {
+      "name": "layout-grid",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/layout-grid.svg",
+      "sha": "f8eca3a721201b652dbbc3b76c15e92fd271c9f9"
+    },
+    {
+      "name": "server",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/server.svg",
+      "sha": "a8b6ad92b3cc90688bfaa4d259dce75b26c81d2e"
+    },
+    {
+      "name": "database",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/database.svg",
+      "sha": "b4afbb0372ae1764d9e49a089fe5bd903ee2b68d"
+    },
+    {
+      "name": "hard-drive",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/hard-drive.svg",
+      "sha": "4a99fab39de0ee52378ed314c415ea2188223768"
+    },
+    {
+      "name": "cpu",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/cpu.svg",
+      "sha": "0307c0e4ad2406f68158978dd183fd38d7b80dd4"
+    },
+    {
+      "name": "memory-stick",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/memory-stick.svg",
+      "sha": "b8ed70aa825783b1d599b03d0f0eb1126a426298"
+    },
+    {
+      "name": "network",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/network.svg",
+      "sha": "e166b3535ca33f9ceee49d2215dd78374689865e"
+    },
+    {
+      "name": "activity",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/activity.svg",
+      "sha": "629b81c9fd020f3afec659daa5c9c7e5a1d07445"
+    },
+    {
+      "name": "shield-check",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/shield-check.svg",
+      "sha": "da48f664e51be4ceb800dbe4f6c10c5e7cfa800e"
+    },
+    {
+      "name": "lock-keyhole",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/lock-keyhole.svg",
+      "sha": "97fcbd189d5f5d855d26bb1698680367cf3d9391"
+    },
+    {
+      "name": "users",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/users.svg",
+      "sha": "e31958f8795715f31b86d3c633652c20acb3a325"
+    },
+    {
+      "name": "key-round",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/key-round.svg",
+      "sha": "c8f0e66556d9f12c4f22ef571902e4272bcbe0d4"
+    },
+    {
+      "name": "log-out",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/log-out.svg",
+      "sha": "fe772e6692db987dd1a1c4f6670e8c2d49b20b94"
+    },
+    {
+      "name": "external-link",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/external-link.svg",
+      "sha": "a73a9ba286ebaac4c7fc65bf9303a2fb9624ae76"
+    },
+    {
+      "name": "calendar-days",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/calendar-days.svg",
+      "sha": "78c5420d4c5020d7db7f223495a88ea21fd2562d"
+    },
+    {
+      "name": "clock",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/clock.svg",
+      "sha": "b6ae2834e60fc09547007a89067994e8b5ea55b5"
+    },
+    {
+      "name": "rss",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/rss.svg",
+      "sha": "3b870367c5b0d8414421571e16cbfcd5b397f949"
+    },
+    {
+      "name": "book-open",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/book-open.svg",
+      "sha": "7291abe4b04d0966f2736c8048158d5a1a806a6b"
+    },
+    {
+      "name": "mail",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/mail.svg",
+      "sha": "4cff729d97c4b4daacb4d86220bf45b8e5c199fe"
+    },
+    {
+      "name": "message-circle",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/message-circle.svg",
+      "sha": "d269b8b0f3651b6ff136036da05efe9e02214ae1"
+    },
+    {
+      "name": "monitor",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/monitor.svg",
+      "sha": "e869f2f27acef115bc121a0bf62e1d01834c6b17"
+    },
+    {
+      "name": "link",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/link.svg",
+      "sha": "b002dd7b0a89d6dcbdecb2eb96c31cea38cc1df7"
+    },
+    {
+      "name": "phone",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/phone.svg",
+      "sha": "dc81f59b5ce3d1c29ffdc9379511a5071b06a4db"
+    },
+    {
+      "name": "info",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/info.svg",
+      "sha": "2a46eac2b55a1ead226035d1efa8721f6f08bd17"
+    },
+    {
+      "name": "eye",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/eye.svg",
+      "sha": "e5e78706b2be5dd6510cbcf20f6207486c037c34"
+    },
+    {
+      "name": "eye-off",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/eye-off.svg",
+      "sha": "3f633d39b248e9c0bcaa23c21162cc80924407fe"
+    },
+    {
+      "name": "refresh-cw",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/refresh-cw.svg",
+      "sha": "c27b3a9677e35fb2353167b01553d3d4cc4e3091"
+    },
+    {
+      "name": "trash",
+      "source": "https://github.com/lucide-icons/lucide/blob/main/icons/trash.svg",
+      "sha": "e8cb0edf34a96758d0cdffb42f1c1ecbc163cbd5"
+    }
+  ],
+  "lucideLicense": "web/assets/ui/LICENSE.txt",
+  "note": "Simple Icons collection is CC0, but individual brands retain rights; review indicated upstream terms and guidelines before public redistribution. Forgejo CC BY-SA 4.0 attribution and share-alike apply to modified logo asset."
+}

@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Asset lookup only; never use as enabled-app or authorization inventory. Runtime discovery is registry backed.",
+  "registryIcons": [
+    {
+      "id": "hanix-portal",
+      "title": "HaNix Portal",
+      "kind": "registry",
+      "icon": "/assets/apps/hanix-portal.svg",
+      "lightIcon": "/assets/apps/light/hanix-portal.svg"
+    },
+    {
+      "id": "authentik",
+      "title": "Authentik",
+      "kind": "registry",
+      "icon": "/assets/apps/authentik.svg",
+      "lightIcon": "/assets/apps/light/authentik.svg"
+    },
+    {
+      "id": "forgejo",
+      "title": "Forgejo",
+      "kind": "registry",
+      "icon": "/assets/apps/forgejo.svg",
+      "lightIcon": "/assets/apps/light/forgejo.svg"
+    },
+    {
+      "id": "outline",
+      "title": "Outline",
+      "kind": "registry",
+      "icon": "/assets/apps/outline.svg",
+      "lightIcon": "/assets/apps/light/outline.svg"
+    },
+    {
+      "id": "postgresql",
+      "title": "PostgreSQL",
+      "kind": "registry",
+      "icon": "/assets/apps/postgresql.svg",
+      "lightIcon": "/assets/apps/light/postgresql.svg"
+    },
+    {
+      "id": "vaultwarden",
+      "title": "Vaultwarden",
+      "kind": "registry",
+      "icon": "/assets/apps/vaultwarden.svg",
+      "lightIcon": "/assets/apps/light/vaultwarden.svg"
+    },
+    {
+      "id": "cloudflared",
+      "title": "Cloudflared",
+      "kind": "registry",
+      "icon": "/assets/apps/cloudflared.svg",
+      "lightIcon": "/assets/apps/light/cloudflared.svg"
+    },
+    {
+      "id": "pxe",
+      "title": "PXE",
+      "kind": "registry",
+      "icon": "/assets/apps/pxe.svg",
+      "lightIcon": "/assets/apps/light/pxe.svg"
+    },
+    {
+      "id": "resume",
+      "title": "Resume",
+      "kind": "registry",
+      "icon": "/assets/apps/resume.svg",
+      "lightIcon": "/assets/apps/light/resume.svg"
+    }
+  ],
+  "optionalExternalIcons": [
+    {
+      "id": "grafana",
+      "title": "Grafana",
+      "kind": "optional external",
+      "icon": "/assets/external/grafana.svg",
+      "lightIcon": "/assets/external/light/grafana.svg"
+    },
+    {
+      "id": "erpnext",
+      "title": "ERPNext",
+      "kind": "optional external",
+      "icon": "/assets/external/erpnext.svg",
+      "lightIcon": "/assets/external/light/erpnext.svg"
+    },
+    {
+      "id": "prometheus",
+      "title": "Prometheus",
+      "kind": "optional external",
+      "icon": "/assets/external/prometheus.svg",
+      "lightIcon": "/assets/external/light/prometheus.svg"
+    },
+    {
+      "id": "argocd",
+      "title": "Argo CD",
+      "kind": "optional external",
+      "icon": "/assets/external/argocd.svg",
+      "lightIcon": "/assets/external/light/argocd.svg"
+    },
+    {
+      "id": "flux",
+      "title": "Flux",
+      "kind": "optional external",
+      "icon": "/assets/external/flux.svg",
+      "lightIcon": "/assets/external/light/flux.svg"
+    },
+    {
+      "id": "ntfy",
+      "title": "ntfy",
+      "kind": "optional external",
+      "icon": "/assets/external/ntfy.svg",
+      "lightIcon": "/assets/external/light/ntfy.svg"
+    }
+  ],
+  "uiSprite": "/assets/ui/sprite.svg",
+  "uiSymbols": [
+    "house",
+    "layers",
+    "settings",
+    "search",
+    "bell",
+    "circle-user-round",
+    "chevron-down",
+    "chevron-left",
+    "chevron-right",
+    "menu",
+    "panel-left-close",
+    "panel-left-open",
+    "plus",
+    "pencil",
+    "x",
+    "check",
+    "ellipsis",
+    "grip-vertical",
+    "move",
+    "layout-grid",
+    "server",
+    "database",
+    "hard-drive",
+    "cpu",
+    "memory-stick",
+    "network",
+    "activity",
+    "shield-check",
+    "lock-keyhole",
+    "users",
+    "key-round",
+    "log-out",
+    "external-link",
+    "calendar-days",
+    "clock",
+    "rss",
+    "book-open",
+    "mail",
+    "message-circle",
+    "monitor",
+    "link",
+    "phone",
+    "info",
+    "eye",
+    "eye-off",
+    "refresh-cw",
+    "trash"
+  ]
+}

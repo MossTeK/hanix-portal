@@ -12,7 +12,7 @@
     in {
       packages.${system}.default = pkgs.stdenvNoCC.mkDerivation {
         pname = "hanix-portal";
-        version = "0.3.13";
+        version = "0.3.14";
         src = ./.;
         nativeBuildInputs = [ pkgs.bun ];
         buildPhase = ''
@@ -25,6 +25,7 @@
           mkdir -p $out/lib/hanix-portal/dist $out/bin
           cp -r dist $out/lib/hanix-portal/
           cp web/index.html web/theme.css web/favicon.svg $out/lib/hanix-portal/dist/
+          cp -r web/assets $out/lib/hanix-portal/dist/
           cat > $out/bin/hanix-portal <<EOF
           #!${pkgs.bash}/bin/bash
           exec ${pkgs.bun}/bin/bun $out/lib/hanix-portal/dist/server.js "\$@"
@@ -39,8 +40,8 @@
         instanceId = "hanix-portal";
         title = "HaNix Portal";
         description = "Secure HaNix portal with Authentik sign-in, application access, and cluster operations.";
-        icon = "/favicon.svg";
-        version = "0.3.13";
+        icon = "/assets/brand/favicon.svg";
+        version = "0.3.14";
         sourceRevision = self.rev or (self.dirtyRev or "uncommitted");
         systems = [ "x86_64-linux" ];
         capabilities = { web = true; sso = true; storage = true; vip = true; };

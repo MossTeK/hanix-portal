@@ -9,7 +9,7 @@ const request = async (url, options) => {
 };
 
 function renderLogin(message = "") {
-  app.innerHTML = `<main class="login"><div class="login-card"><div class="brand"><span>H</span><strong>HaNix</strong></div><p class="eyebrow">CONTROL PLANE</p><h1>Sign in</h1><p class="muted">Use your HaNix administrator account.</p>${message ? `<p class="error" role="alert">${message}</p>` : ""}<form id="login-form"><label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Continue</button></form></div></main>`;
+  app.innerHTML = `<main class="login"><div class="login-card"><div class="brand"><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"></div><p class="eyebrow">CONTROL PLANE</p><h1>Sign in</h1><p class="muted">Use your HaNix administrator account.</p>${message ? `<p class="error" role="alert">${message}</p>` : ""}<form id="login-form"><label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Continue</button></form></div></main>`;
   document
     .querySelector("#login-form")
     .addEventListener("submit", async (event) => {
@@ -36,7 +36,7 @@ function renderLogin(message = "") {
 }
 
 function renderPasswordChange() {
-  app.innerHTML = `<main class="login"><div class="login-card"><div class="brand"><span>H</span><strong>HaNix</strong></div><p class="eyebrow">FIRST SIGN IN</p><h1>Set your password</h1><p class="muted">Choose at least 12 characters before continuing.</p><form id="password-form"><label>New password<input name="password" type="password" minlength="12" autocomplete="new-password" required autofocus></label><p id="password-feedback" class="error" role="alert" hidden></p><button type="submit">Save password</button></form></div></main>`;
+  app.innerHTML = `<main class="login"><div class="login-card"><div class="brand"><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"></div><p class="eyebrow">FIRST SIGN IN</p><h1>Set your password</h1><p class="muted">Choose at least 12 characters before continuing.</p><form id="password-form"><label>New password<input name="password" type="password" minlength="12" autocomplete="new-password" required autofocus></label><p id="password-feedback" class="error" role="alert" hidden></p><button type="submit">Save password</button></form></div></main>`;
   document
     .querySelector("#password-form")
     .addEventListener("submit", async (event) => {
@@ -74,7 +74,8 @@ function formatBytes(value) {
 }
 
 function startShell(user) {
-  app.innerHTML = `<aside class="sidebar"><div class="brand"><span>H</span><strong>HaNix</strong><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">⌂ <span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">▾</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><button data-view="workspaces" title="Workspaces">▦ <span>Workspaces</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">◫ <span>Cluster status</span></button>${user.role === "administrator" ? '<button data-view="admin" title="Administration">⚙ <span>Administration</span></button>' : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">◯ <span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">↪ <span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
+  const uiIcon = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="/assets/ui/sprite.svg#${name}"></use></svg>`;
+  app.innerHTML = `<aside class="sidebar"><div class="brand"><img class="brand-mark" src="/assets/brand/mark.svg" alt=""><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${uiIcon("panel-left-close")}</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">${uiIcon("house")}<span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">${uiIcon("chevron-down")}</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><button data-view="workspaces" title="Workspaces">${uiIcon("layers")}<span>Workspaces</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">${uiIcon("activity")}<span>Cluster status</span></button>${user.role === "administrator" ? `<button data-view="admin" title="Administration">${uiIcon("settings")}<span>Administration</span></button>` : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">${uiIcon("circle-user-round")}<span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">${uiIcon("log-out")}<span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
   const view = document.querySelector("#view");
   const apps = document.querySelector("#apps");
   const frameParking = document.querySelector("#frame-parking");
@@ -85,6 +86,7 @@ function startShell(user) {
   let selectedWorkspace = null;
   let preferences = {};
   let applicationDirectory = [];
+  let registryIconAssets = new Map();
   let preferencesLoaded = false;
   let applicationDirectoryLoaded = false;
   let homeDesktopLoaded = false;
@@ -482,13 +484,20 @@ function startShell(user) {
     const result = await request("/api/apps");
     if (!result.response.ok) return;
     const directory = result.body;
+    if (!registryIconAssets.size) {
+      try {
+        const assets = await fetch("/assets/manifest.json", { cache: "no-store" }).then((response) => response.ok ? response.json() : null);
+        registryIconAssets = new Map((assets?.registryIcons ?? []).map((item) => [item.id, item]));
+      } catch { registryIconAssets = new Map(); }
+    }
     applicationDirectory = directory;
     applicationDirectoryLoaded = true;
     const target = document.querySelector("#home-app-list");
     target.replaceChildren();
     directory.forEach((item) => {
       const button = document.createElement("button");
-      button.type = "button"; button.innerHTML = '<span aria-hidden="true">▣</span><span></span>';
+      button.type = "button"; button.innerHTML = '<span class="app-icon" aria-hidden="true"></span><span></span>';
+      button.firstElementChild.replaceWith(createAppIcon(item));
       button.lastElementChild.textContent = item.name;
       button.title = item.name;
       button.addEventListener("click", () => openApp(item));
@@ -496,6 +505,23 @@ function startShell(user) {
     });
     renderRecentApps();
     if (preferencesLoaded) await ensureHomeDesktop();
+  }
+  function createAppIcon(item) {
+    const icon = document.createElement("span");
+    icon.className = "app-icon";
+    icon.setAttribute("aria-hidden", "true");
+    const asset = registryIconAssets.get(String(item.registryId ?? ""));
+    if (!asset) {
+      icon.textContent = item.icon === "grid" ? "▦" : (item.icon || "▦");
+      return icon;
+    }
+    const image = document.createElement("img");
+    image.alt = "";
+    image.decoding = "async";
+    image.src = document.body.classList.contains("light") ? asset.lightIcon : asset.icon;
+    image.addEventListener("error", () => { image.remove(); icon.textContent = "▦"; }, { once: true });
+    icon.append(image);
+    return icon;
   }
   function createDefaultHomeDesktop(directory) {
     const layout = [
@@ -582,7 +608,7 @@ function startShell(user) {
     entries.forEach((entry) => {
       const item = applicationDirectory.find((app) => String(app.id) === String(entry.id));
       const button = document.createElement("button"); button.type = "button"; button.className = "app-tile recent-app-tile";
-      const icon = document.createElement("span"); icon.className = "app-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = item.icon === "grid" ? "▦" : item.icon;
+      const icon = createAppIcon(item);
       const name = document.createElement("strong"); name.textContent = item.name;
       const caption = document.createElement("small"); caption.textContent = "Resume app";
       button.append(icon, name, caption); button.addEventListener("click", () => openApp(item)); target.append(button);
@@ -621,7 +647,7 @@ function startShell(user) {
       const content = pane.querySelector(".pane-content");
       if (element.type === "app" && appItem) {
         const shortcut = document.createElement("button"); shortcut.type = "button"; shortcut.className = "home-app-shortcut";
-        const icon = document.createElement("span"); icon.className = "app-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = appItem.icon === "grid" ? "▦" : appItem.icon;
+        const icon = createAppIcon(appItem);
         const name = document.createElement("strong"); name.textContent = appItem.name;
         const description = document.createElement("small"); description.textContent = appItem.description || (appItem.mode === "embedded" ? "Open inside HaNix Portal" : "Open application");
         shortcut.append(icon, name, description); shortcut.addEventListener("click", () => openApp(appItem)); content.append(shortcut);
