@@ -910,6 +910,19 @@ function startShell(user) {
     const previous = document.body.classList.contains("light");
     document.body.classList.toggle("light", light);
     preferences.theme = light ? "light" : "dark";
+    const applyThemeAssets = () => {
+      const mark = document.querySelector(".brand-mark");
+      const wordmark = document.querySelector(".brand-wordmark");
+      if (mark) mark.src = light ? "/assets/brand/mark-light.svg" : "/assets/brand/mark.svg";
+      if (wordmark) wordmark.src = light ? "/assets/brand/wordmark-light.svg" : "/assets/brand/wordmark.svg";
+      renderRecentApps();
+      const appList = document.querySelector("#home-app-list");
+      appList?.querySelectorAll("button").forEach((button, index) => {
+        const icon = button.querySelector(".app-icon");
+        if (icon && applicationDirectory[index]) icon.replaceWith(createAppIcon(applicationDirectory[index]));
+      });
+    };
+    applyThemeAssets();
     const pendingThemeKey = "hanix-theme-pending";
     if (persist) {
       localStorage.setItem(pendingThemeKey, preferences.theme);
@@ -917,6 +930,7 @@ function startShell(user) {
       if (!result.response.ok) {
         document.body.classList.toggle("light", previous);
         preferences.theme = previous ? "light" : "dark";
+        applyThemeAssets();
         localStorage.removeItem(pendingThemeKey);
         return false;
       }
