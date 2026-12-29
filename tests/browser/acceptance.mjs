@@ -560,6 +560,10 @@ async function runTarget(name, baseUrl) {
 
     await check("session preference persists and restores", async () => {
       const wasLight = await page.evaluate(() => document.body.classList.contains("light"));
+      const requestedRestoreTheme = process.env.PORTAL_BROWSER_RESTORE_THEME;
+      const restoreLight = requestedRestoreTheme === "light" ? true : requestedRestoreTheme === "dark" ? false : wasLight;
+      await page.locator('button[data-view="home"]').click();
+      await page.getByRole("heading", { name: "Home" }).waitFor();
       if (!wasLight) {
         await page.getByRole("button", { name: "Toggle theme" }).click();
         await page.waitForFunction(() => document.body.classList.contains("light"));
@@ -589,11 +593,11 @@ async function runTarget(name, baseUrl) {
         const preferences = await response.json();
         return preferences.theme === (expected ? "light" : "dark");
       }, true);
-      if (!wasLight) {
+      if (await page.evaluate(() => document.body.classList.contains("light")) !== restoreLight) {
         await page.getByRole("button", { name: "Toggle theme" }).click();
-        await page.waitForFunction(() => !document.body.classList.contains("light"));
-        await page.waitForFunction(async () => (await (await fetch("/api/preferences")).json()).theme === "dark");
+        await page.waitForFunction((expected) => document.body.classList.contains("light") === expected, restoreLight);
       }
+      await page.waitForFunction(async (expected) => (await (await fetch("/api/preferences")).json()).theme === (expected ? "light" : "dark"), restoreLight);
     });
 
     await check("late telemetry response after navigation is ignored", async () => {
