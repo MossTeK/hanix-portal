@@ -389,9 +389,13 @@ export async function createServer({ pushFetch = fetch } = {}) {
         try {
           const response = await sendPayloadFreePush(endpoint, vapidCredential, pushFetch);
           if (response.ok) return Response.json({ status: "sent" });
+          console.warn(`Portal push delivery was rejected by ${new URL(endpoint).host} with HTTP ${response.status}.`);
           if (response.status === 404 || response.status === 410) await identity.deleteExpiredPushEndpoint(session.id, endpoint);
           return Response.json({ error: "push service did not accept the notification" }, { status: 502 });
-        } catch { return Response.json({ error: "push service did not accept the notification" }, { status: 502 }); }
+        } catch (error) {
+          console.warn(`Portal push delivery failed for ${new URL(endpoint).host} (${error?.name || "unknown error"}).`);
+          return Response.json({ error: "push service did not accept the notification" }, { status: 502 });
+        }
       }
       if (url.pathname === "/api/password" && request.method === "POST") {
         const token = request.headers.get("cookie")?.match(/hanix_session=([^;]+)/)?.[1];

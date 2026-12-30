@@ -164,14 +164,19 @@ async function runTarget(name, baseUrl) {
   const output = join(resultsRoot, name);
   await mkdir(output, { recursive: true });
   const diagnostics = { target: url.origin, checks: [], trace: [], consoleErrors: [], pageErrors: [], failedRequests: [], httpErrors: [] };
-  const context = await browser.newContext({
-    viewport: { width: 1365, height: 900 },
-    ...(inheritedStorageState
-      ? { storageState: inheritedStorageState }
-      : process.env.PORTAL_BROWSER_STORAGE_STATE
-        ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE }
-        : {}),
-  });
+  // Chrome's persistent CDP context is required for the real Push API: Chrome
+  // intentionally disables push subscriptions in Playwright's incognito contexts.
+  const ownsContext = !authenticatedChromeSession;
+  const context = ownsContext
+    ? await browser.newContext({
+        viewport: { width: 1365, height: 900 },
+        ...(inheritedStorageState
+          ? { storageState: inheritedStorageState }
+          : process.env.PORTAL_BROWSER_STORAGE_STATE
+            ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE }
+            : {}),
+      })
+    : browser.contexts()[0];
   const page = await context.newPage();
   const devtools = await context.newCDPSession(page);
   await Promise.all(["Page.enable", "Runtime.enable", "Network.enable"].map((method) => devtools.send(method)));
@@ -191,6 +196,7 @@ async function runTarget(name, baseUrl) {
       diagnostics.checks.push({ name: label, passed: false, error: redact(error.message) });
       diagnostics.trace.push({ action: label, result: "failed", durationMs: Date.now() - started });
       fatalError ||= error;
+      await page.locator("dialog[open]").evaluateAll((dialogs) => dialogs.forEach((dialog) => dialog.close())).catch(() => {});
       return false;
     }
   };
@@ -366,8 +372,13 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.locator("#home-recent-apps > button:visible").count(), 1, "search should filter authorized application shortcuts");
       await search.press("Escape");
       assert.equal(await search.isHidden(), true, "Escape should close application search");
-      await page.getByRole("button", { name: "Jump to service notifications" }).click();
-      await page.locator(".home-desktop-pane").filter({ hasText: "Service notifications" }).waitFor({ state: "visible" });
+      const notifications = page.locator(".home-desktop-pane").filter({ hasText: "Service notifications" });
+      await notifications.waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Notification settings" }).click();
+      const dialog = page.locator("#notification-settings");
+      await dialog.waitFor({ state: "visible" });
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await dialog.waitFor({ state: "hidden" });
     });
 
     if (name === "deployed") {
@@ -1007,7 +1018,8 @@ async function runTarget(name, baseUrl) {
       durationMs: 0,
     });
     if (runtimeError) fatalError ||= new Error(`uncaught browser runtime error: ${runtimeError}`);
-    await context.close();
+    await page.close();
+    if (ownsContext) await context.close();
     await writeFile(join(output, "diagnostics.json"), `${JSON.stringify(diagnostics, null, 2)}\n`, { mode: 0o600 });
     await writeFile(join(output, "trace.json"), `${JSON.stringify(diagnostics.trace, null, 2)}\n`, { mode: 0o600 });
     allResults.push({
