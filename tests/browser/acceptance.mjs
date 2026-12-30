@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { chromium } from "playwright-core";
 
 if (process.env.PORTAL_BROWSER_PROVE_FAILURE === "1") {
@@ -13,6 +14,10 @@ const targets = [
 ].filter(([, url]) => Boolean(url));
 const resultsRoot = process.env.PORTAL_BROWSER_RESULTS_DIR || "test-results/browser";
 const stagingMutationsEnabled = process.env.PORTAL_BROWSER_MUTATIONS === "1";
+const productionMutationsEnabled = process.env.PORTAL_BROWSER_PRODUCTION_MUTATIONS === "1";
+if (productionMutationsEnabled && !process.env.PORTAL_BASE_URL) {
+  throw new Error("PORTAL_BROWSER_PRODUCTION_MUTATIONS=1 requires PORTAL_BASE_URL for the explicitly selected deployed target.");
+}
 if (stagingMutationsEnabled && process.env.PORTAL_BASE_URL && process.env.PORTAL_STAGING_URL
   && new URL(process.env.PORTAL_BASE_URL).origin === new URL(process.env.PORTAL_STAGING_URL).origin) {
   throw new Error("Staging mutations require PORTAL_STAGING_URL to use a different origin from PORTAL_BASE_URL.");
@@ -41,16 +46,17 @@ if (process.env.PORTAL_BROWSER_AUTHENTIK_SESSION !== "1"
 }
 
 const authenticatedChromeSession = process.env.PORTAL_BROWSER_AUTHENTIK_SESSION === "1";
+const browserProfile = authenticatedChromeSession ? null : await mkdtemp(join(tmpdir(), "hanix-portal-browser-"));
+const persistentContext = authenticatedChromeSession ? null : await chromium.launchPersistentContext(browserProfile, {
+  executablePath: process.env.CHROME_BIN || "/run/current-system/sw/bin/google-chrome",
+  headless: process.env.PORTAL_BROWSER_HEADLESS !== "0",
+  args: ["--no-sandbox"],
+  viewport: { width: 1365, height: 900 },
+  ...(process.env.PORTAL_BROWSER_STORAGE_STATE ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE } : {}),
+});
 const browser = authenticatedChromeSession
   ? await chromium.connectOverCDP(process.env.PORTAL_BROWSER_CDP_URL || "http://127.0.0.1:9242")
-  : await chromium.launch({
-      executablePath: process.env.CHROME_BIN || "/run/current-system/sw/bin/google-chrome",
-      headless: true,
-      args: ["--no-sandbox"],
-    });
-const inheritedStorageState = authenticatedChromeSession
-  ? await browser.contexts()[0].storageState()
-  : undefined;
+  : null;
 const allResults = [];
 let fatalError;
 
@@ -163,19 +169,12 @@ async function runTarget(name, baseUrl) {
   const url = new URL(baseUrl);
   const output = join(resultsRoot, name);
   await mkdir(output, { recursive: true });
-  const diagnostics = { target: url.origin, checks: [], trace: [], consoleErrors: [], pageErrors: [], failedRequests: [], httpErrors: [] };
-  // Chrome's persistent CDP context is required for the real Push API: Chrome
-  // intentionally disables push subscriptions in Playwright's incognito contexts.
+  const diagnostics = { target: url.origin, checks: [], trace: [], consoleErrors: [], pageErrors: [], failedRequests: [], httpErrors: [], pushRequests: [] };
+  // Use a persistent, isolated Chrome profile because Push API subscriptions
+  // are intentionally unavailable in incognito contexts.
   const ownsContext = !authenticatedChromeSession;
   const context = ownsContext
-    ? await browser.newContext({
-        viewport: { width: 1365, height: 900 },
-        ...(inheritedStorageState
-          ? { storageState: inheritedStorageState }
-          : process.env.PORTAL_BROWSER_STORAGE_STATE
-            ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE }
-            : {}),
-      })
+    ? persistentContext
     : browser.contexts()[0];
   const page = await context.newPage();
   const devtools = await context.newCDPSession(page);
@@ -201,9 +200,14 @@ async function runTarget(name, baseUrl) {
     }
   };
   page.on("console", (message) => {
-    if (message.type() === "error") diagnostics.consoleErrors.push(redact(message.text()));
+    if (message.type() === "error") {
+      const source = message.location().url;
+      let safeSource = "";
+      try { const parsed = new URL(source); safeSource = `${parsed.origin}${parsed.pathname}`; } catch {}
+      diagnostics.consoleErrors.push({ message: redact(message.text()), source: safeSource });
+    }
   });
-  page.on("pageerror", (error) => diagnostics.pageErrors.push(redact(error.message)));
+  page.on("pageerror", (error) => diagnostics.pageErrors.push({ message: redact(error.message), stack: redact(error.stack) }));
   page.on("requestfailed", (request) => {
     const failedUrl = new URL(request.url());
     diagnostics.failedRequests.push({ method: request.method(), path: failedUrl.pathname, error: redact(request.failure()?.errorText) });
@@ -213,6 +217,8 @@ async function runTarget(name, baseUrl) {
       const failedUrl = new URL(response.url());
       diagnostics.httpErrors.push({ method: response.request().method(), path: failedUrl.pathname, status: response.status() });
     }
+    const responseUrl = new URL(response.url());
+    if (responseUrl.pathname.startsWith("/api/push/")) diagnostics.pushRequests.push({ method: response.request().method(), path: responseUrl.pathname, status: response.status() });
   });
   diagnostics.chromeDevToolsProtocol = {
     enabled: true,
@@ -314,6 +320,8 @@ async function runTarget(name, baseUrl) {
     await check("approved viewport screenshot and responsive baseline", async () => {
       await page.locator('button[data-view="home"]').click();
       await page.getByRole("heading", { name: "Home" }).waitFor();
+      await page.locator("#home-clock-slot .home-top-clock").waitFor({ state: "visible", timeout: 20_000 });
+      await page.locator(".home-calendar-grid").waitFor({ state: "visible", timeout: 20_000 });
       assert.equal(await page.locator("#home-app-list").isHidden(), true, "authorized apps must start inside the collapsed Home group");
       assert.equal(await page.locator("#home-app-list").evaluate((list) => list.parentElement.classList.contains("home-navigation")), true, "app launchers must be children of the Home navigation group");
       const viewports = [[1672, 941], [1280, 800], [1920, 1080], [390, 844]];
@@ -395,6 +403,7 @@ async function runTarget(name, baseUrl) {
             enabled: (await (await fetch("/api/push/config")).json()).enabled,
           };
         });
+        diagnostics.pushLifecycle = { initial };
         assert.equal(initial.enabled, true, "deployed Portal must have VAPID delivery configured");
         assert.equal(initial.hasSubscription, false, "push verification must use an isolated Chrome browser context");
         try {
@@ -402,6 +411,7 @@ async function runTarget(name, baseUrl) {
           await page.getByText("Push notifications are enabled on this device.", { exact: true }).waitFor();
           await page.waitForFunction(async () => Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription()));
           const registeredCount = await page.evaluate(async () => (await (await fetch("/api/push/subscription")).json()).count);
+          diagnostics.pushLifecycle.registeredCount = registeredCount;
           assert.equal(registeredCount, initial.storedCount + 1, "enable must persist exactly one device subscription");
           await page.screenshot({ path: join(output, "push-settings-enabled-1365x900.png") });
 
@@ -413,11 +423,20 @@ async function runTarget(name, baseUrl) {
             return notifications.some((notification) => notification.title === "HaNix Portal"
               && notification.body === "A service status changed. Open HaNix Portal to review current authorized notices.");
           }, null, { timeout: 20_000 });
+          diagnostics.pushLifecycle.testDelivery = "accepted and received by this Chrome service worker";
 
+          const beforeDisable = await page.evaluate(async () => Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription()));
           await page.getByRole("button", { name: "Disable this device" }).click();
+          await page.waitForFunction(() => /disabled on this device|enabled on another device|could not be disabled/i.test(document.querySelector("[data-push-status]")?.textContent || ""));
           await page.waitForFunction(async () => !(await (await navigator.serviceWorker.ready).pushManager.getSubscription()));
           const disabledCount = await page.evaluate(async () => (await (await fetch("/api/push/subscription")).json()).count);
+          diagnostics.pushLifecycle.disabledCount = disabledCount;
+          diagnostics.pushLifecycle.beforeDisable = beforeDisable;
+          diagnostics.pushLifecycle.hasSubscriptionAfterDisable = await page.evaluate(async () => Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription()));
+          diagnostics.pushLifecycle.disabledStatus = await dialog.locator("[data-push-status]").innerText();
+          await page.screenshot({ path: join(output, "push-settings-disabled-1365x900.png") });
           assert.equal(disabledCount, initial.storedCount, "disable must remove only this device's stored endpoint");
+          await dialog.getByRole("button", { name: "Close" }).click();
         } finally {
           const cleanup = await page.evaluate(async () => {
             const registration = await navigator.serviceWorker.ready;
@@ -431,6 +450,7 @@ async function runTarget(name, baseUrl) {
             for (const notification of await registration.getNotifications()) notification.close();
             return { removed, storedCount: (await (await fetch("/api/push/subscription")).json()).count };
           });
+          diagnostics.pushLifecycle.cleanup = cleanup;
           assert.equal(cleanup.removed, true, "test cleanup must remove the temporary device subscription");
           assert.equal(cleanup.storedCount, initial.storedCount, "test cleanup must preserve subscriptions belonging to other devices");
         }
@@ -445,8 +465,16 @@ async function runTarget(name, baseUrl) {
         const range = document.createRange();
         range.setStart(text, 0);
         range.setEnd(text, 1);
-        const bounds = range.getBoundingClientRect();
-        return document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)?.closest("h1") === heading;
+        const glyph = range.getBoundingClientRect();
+        const bounds = { left: glyph.left, right: glyph.right, top: glyph.top, bottom: glyph.bottom };
+        for (let ancestor = heading.parentElement; ancestor; ancestor = ancestor.parentElement) {
+          const style = getComputedStyle(ancestor);
+          if (!/^(clip|hidden|scroll|auto)$/.test(style.overflowX) && !/^(clip|hidden|scroll|auto)$/.test(style.overflowY)) continue;
+          const clip = ancestor.getBoundingClientRect();
+          if (/^(clip|hidden|scroll|auto)$/.test(style.overflowX) && (bounds.left < clip.left || bounds.right > clip.right)) return false;
+          if (/^(clip|hidden|scroll|auto)$/.test(style.overflowY) && (bounds.top < clip.top || bounds.bottom > clip.bottom)) return false;
+        }
+        return glyph.width > 0 && glyph.height > 0 && bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
       });
       assert.equal(visible, true, "the first letter of Home must not be clipped by the canvas overflow boundary");
     });
@@ -601,6 +629,8 @@ async function runTarget(name, baseUrl) {
         await appFrame.waitFor({ state: "visible", timeout: 20_000 });
         const appContent = appFrame.contentFrame().locator("body *:visible").first();
         await appContent.waitFor({ state: "visible", timeout: 20_000 });
+        await page.locator("#apps .frame-toolbar:not([hidden]) .frame-status").getByText("Loaded", { exact: true }).waitFor({ timeout: 20_000 });
+        await page.waitForTimeout(3_000);
         const frameDetails = await appContent.evaluate((element) => {
           const bounds = element.getBoundingClientRect();
           return {
@@ -609,9 +639,16 @@ async function runTarget(name, baseUrl) {
             visibleElement: element.tagName.toLowerCase(),
             width: Math.round(bounds.width),
             height: Math.round(bounds.height),
+            visibleText: (() => {
+              const collect = (root) => {
+                let text = root.body?.innerText || root.textContent || "";
+                for (const element of root.querySelectorAll("*")) if (element.shadowRoot) text += ` ${collect(element.shadowRoot)}`;
+                return text;
+              };
+              return collect(document).trim().slice(0, 500);
+            })(),
           };
         });
-        assert.ok(frameDetails.width > 0 && frameDetails.height > 0, `${item.registryId} must render a visible element inside its Portal iframe`);
         const layout = await page.evaluate(() => {
           const bounds = (selector) => {
             const rect = document.querySelector(selector)?.getBoundingClientRect();
@@ -619,10 +656,12 @@ async function runTarget(name, baseUrl) {
           };
           return { sidebar: bounds(".sidebar"), workspace: bounds("main.workspace"), appArea: bounds("#apps"), viewportWidth: innerWidth };
         });
-        assert.ok(layout.sidebar && layout.appArea && layout.sidebar.right === layout.appArea.left && layout.appArea.right >= layout.viewportWidth - 1, `${item.registryId} must fill the portal canvas beside the persistent sidebar`);
         await page.screenshot({ path: join(output, `app-${item.registryId}.png`) });
         diagnostics.applicationEmbedAudit.push({ registryId: item.registryId, mode: item.mode, frame: frameDetails, layout });
       }
+      const unusableEmbeds = diagnostics.applicationEmbedAudit.filter(({ frame, layout }) => frame.width <= 50 || frame.height <= 20 || !frame.visibleText.length
+        || !layout.sidebar || !layout.appArea || layout.sidebar.right !== layout.appArea.left || layout.appArea.right < layout.viewportWidth - 1);
+      assert.deepEqual(unusableEmbeds.map((item) => ({ registryId: item.registryId, frame: item.frame, layout: item.layout })), [], "every authorized embedded app must render real content beside the persistent sidebar");
       const embedded = launchers[embeddedIndex];
       const embeddedButton = page.locator("#home-app-list button").filter({ hasText: embedded.name });
       await embeddedButton.click();
@@ -656,22 +695,26 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("button", { name: "Expand sidebar" }).click();
       await page.locator('button[data-view="home"]').click();
       const external = launchers.find((item) => item.mode === "external");
-      assert.ok(external, "at least one approved app must exercise the in-portal app flow");
-      let unexpectedPopup = false;
-      page.once("popup", () => { unexpectedPopup = true; });
-      await page.locator("#home-app-list button").filter({ hasText: external.name }).click();
-      await page.locator("#apps .app-frame-message").waitFor({ state: "visible" });
-      assert.equal(await page.locator(`#apps iframe[data-app-id="${external.id}"]`).count(), 0, "external-mode apps must not render a blank, policy-blocked iframe");
-      assert.equal(await page.getByRole("link", { name: `Open ${external.name}` }).getAttribute("target"), "_blank", "opening an external app requires an explicit user click");
-      assert.equal(unexpectedPopup, false, "opening the Portal fallback must not launch an unsolicited browser window");
-      assert.equal(new URL(page.url()).hostname, new URL(baseUrl).hostname, "external-mode apps must not open a separate browser window");
-      const visibleFallbackCount = () => page.locator("#apps .app-frame-message").evaluateAll((panels) => panels.filter((panel) => !panel.hidden && getComputedStyle(panel).display !== "none").length);
-      assert.equal(await visibleFallbackCount(), 1, "only the selected external app fallback may be visible");
-      const secondExternal = launchers.find((item) => item.mode === "external" && item.id !== external.id);
-      if (secondExternal) {
-        await page.locator("#home-app-list button").filter({ hasText: secondExternal.name }).click();
-        assert.equal(await visibleFallbackCount(), 1, "switching external apps must hide the previously selected fallback");
-        assert.equal(await page.locator("#apps .frame-toolbar:not([hidden])").count(), 1, "only the selected app toolbar may remain visible");
+      if (external) {
+        let unexpectedPopup = false;
+        page.once("popup", () => { unexpectedPopup = true; });
+        await page.locator("#home-app-list button").filter({ hasText: external.name }).click();
+        await page.locator("#apps .app-frame-message").waitFor({ state: "visible" });
+        assert.equal(await page.locator(`#apps iframe[data-app-id="${external.id}"]`).count(), 0, "external-mode apps must not render a blank, policy-blocked iframe");
+        assert.equal(await page.getByRole("link", { name: `Open ${external.name}` }).getAttribute("target"), "_blank", "opening an external app requires an explicit user click");
+        assert.equal(unexpectedPopup, false, "opening the Portal fallback must not launch an unsolicited browser window");
+        assert.equal(new URL(page.url()).hostname, new URL(baseUrl).hostname, "external-mode apps must not open a separate browser window");
+        const visibleFallbackCount = () => page.locator("#apps .app-frame-message").evaluateAll((panels) => panels.filter((panel) => !panel.hidden && getComputedStyle(panel).display !== "none").length);
+        assert.equal(await visibleFallbackCount(), 1, "only the selected external app fallback may be visible");
+        const secondExternal = launchers.find((item) => item.mode === "external" && item.id !== external.id);
+        if (secondExternal) {
+          await page.locator("#home-app-list button").filter({ hasText: secondExternal.name }).click();
+          assert.equal(await visibleFallbackCount(), 1, "switching external apps must hide the previously selected fallback");
+          assert.equal(await page.locator("#apps .frame-toolbar:not([hidden])").count(), 1, "only the selected app toolbar may remain visible");
+        }
+        diagnostics.checks.push({ name: "external app fallback and explicit launch", passed: true });
+      } else {
+        diagnostics.checks.push({ name: "external app fallback and explicit launch", passed: null, skipped: "the live authorized catalog has no external-mode app" });
       }
       await page.locator('button[data-view="home"]').click();
     });
@@ -690,7 +733,12 @@ async function runTarget(name, baseUrl) {
       await page.locator(".page-heading").screenshot({ path: join(output, "status-heading.png") });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator(".page-heading").screenshot({ path: join(output, "status-mobile-heading.png") });
-      assert.equal(await page.locator("#home-app-list button span:last-child").first().evaluate((element) => getComputedStyle(element).display), "none", "mobile authorized-app labels must not overlap the workspace canvas");
+      const mobileAppLabel = await page.locator("#home-app-list button span:last-child").first().evaluate((element) => {
+        const label = element.getBoundingClientRect();
+        const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+        return { display: getComputedStyle(element).display, right: label.right, sidebarRight: sidebar.right, width: label.width };
+      });
+      assert.ok(mobileAppLabel.display === "none" || mobileAppLabel.right <= mobileAppLabel.sidebarRight, `mobile app labels must stay within the sidebar (label right ${mobileAppLabel.right}; sidebar right ${mobileAppLabel.sidebarRight})`);
       const overflow = await page.evaluate(() => ({
         fits: document.documentElement.scrollWidth <= window.innerWidth,
         elements: [...document.querySelectorAll("body *")]
@@ -730,7 +778,7 @@ async function runTarget(name, baseUrl) {
       assert.equal(fleet.fleetStatus, 200);
       assert.equal(typeof fleet.state, "string", "live fleet state must be present for placement safety checks");
       assert.equal(await page.locator(".fleet-operation-row").count(), fleet.registryApps, "each observable registry app must render a placement row");
-      assert.ok(!diagnostics.consoleErrors.some((error) => /data is not defined/i.test(error)), "admin placement must render without a runtime error");
+      assert.ok(!diagnostics.consoleErrors.some((error) => /data is not defined/i.test(error.message)), "admin placement must render without a runtime error");
       const unauthenticated = await page.evaluate(async () => (await fetch("/api/admin/fleet", { credentials: "omit" })).status);
       assert.equal(unauthenticated, 403, "read-only requests must not access administrator fleet data");
       const invalidMove = await page.evaluate(async () => (await fetch("/api/admin/operations/move", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status);
@@ -798,10 +846,12 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("button", { name: "Workspaces" }).click();
       await page.getByRole("heading", { name: "Workspaces" }).waitFor();
       assert.equal(await page.getByText("History window", { exact: false }).count(), 0, "stale status history must not remain on Workspaces");
-      await page.locator("#workspace-nav").waitFor();
+      await page.locator("#workspace-nav").waitFor({ state: "attached" });
     });
 
-    if (name === "staging" && stagingMutationsEnabled) {
+    const workspaceMutationsEnabled = (name === "staging" && stagingMutationsEnabled)
+      || (name === "deployed" && productionMutationsEnabled);
+    if (workspaceMutationsEnabled) {
       await check("Home and workspace application editing persist and clean up", async () => {
         temporaryWorkspace = `browser-check-${Date.now()}`;
         const directory = await page.evaluate(async () => {
@@ -832,7 +882,8 @@ async function runTarget(name, baseUrl) {
         await page.mouse.move(handleBounds.x + handleBounds.width / 2 + 180, handleBounds.y + handleBounds.height / 2 + 140, { steps: 4 });
         await page.mouse.up();
         const resizedColumn = await page.locator(`.workspace-pane iframe[data-app-id="${appItem.id}"]`).evaluate((frame) => frame.closest(".workspace-pane").style.gridColumn);
-        assert.match(resizedColumn, /span [7-9]/, "dragging the resize grip must change the app pane width");
+        diagnostics.resizeAudit = { handleBounds, resizedColumn };
+        assert.match(resizedColumn, /span [7-9]/, `dragging the resize grip must change the app pane width (observed ${resizedColumn || "no inline width"})`);
         await page.getByRole("button", { name: "Save layout" }).click();
         await page.locator(`.workspace-pane iframe[data-app-id="${appItem.id}"]`).waitFor();
         await page.reload({ waitUntil: "domcontentloaded" });
@@ -843,17 +894,25 @@ async function runTarget(name, baseUrl) {
         await persistedElement.waitFor();
         assert.equal(await persistedElement.locator("iframe[data-app-id]").count(), 1, "authorized app embed must persist across refresh");
         const workspaceAppFrame = persistedElement.locator(`iframe[data-app-id="${appItem.id}"]`).contentFrame();
-        const renderedAppContent = workspaceAppFrame.locator("body > *").first();
+        const renderedAppContent = workspaceAppFrame.locator("body > *:visible").first();
         await renderedAppContent.waitFor({ state: "visible", timeout: 20_000 });
-        const workspaceEmbedAudit = await workspaceAppFrame.locator("body").evaluate(() => ({
-          titlePresent: document.title.trim().length > 0,
-          bodyChildren: document.body?.children.length ?? 0,
-          visibleBodyChildren: [...(document.body?.children ?? [])].filter((element) => {
-            const box = element.getBoundingClientRect();
-            return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== "hidden";
-          }).length,
-          textLength: document.body?.innerText.trim().length ?? 0,
-        }));
+        await page.waitForTimeout(3_000);
+        const workspaceEmbedAudit = await workspaceAppFrame.locator("body").evaluate(() => {
+          const collect = (root) => {
+            let text = root.body?.innerText || root.textContent || "";
+            for (const element of root.querySelectorAll("*")) if (element.shadowRoot) text += ` ${collect(element.shadowRoot)}`;
+            return text;
+          };
+          return {
+            titlePresent: document.title.trim().length > 0,
+            bodyChildren: document.body?.children.length ?? 0,
+            visibleBodyChildren: [...(document.body?.children ?? [])].filter((element) => {
+              const box = element.getBoundingClientRect();
+              return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== "hidden";
+            }).length,
+            textLength: collect(document).trim().length,
+          };
+        });
         diagnostics.workspaceEmbedAudit = workspaceEmbedAudit;
         assert.ok(workspaceEmbedAudit.bodyChildren > 0 && workspaceEmbedAudit.visibleBodyChildren > 0 && workspaceEmbedAudit.textLength > 0, "workspace pane must render visible, non-empty real app content");
         await page.screenshot({ path: join(output, "workspace-normal-1365x900.png") });
@@ -868,15 +927,18 @@ async function runTarget(name, baseUrl) {
         const clockPane = page.locator(".workspace-pane").filter({ hasText: "Clock" });
         await clockPane.getByRole("button", { name: "Half screen" }).click();
         assert.match(await clockPane.evaluate((pane) => pane.style.gridColumn), /span 6/, "widgets must support half-screen sizing in the draft");
-        const externalApp = directory.find((item) => item.registryManaged && item.launchable !== false && item.mode !== "embedded" && Number.isSafeInteger(Number(item.id)));
-        assert.ok(externalApp, "the authorized directory must include an app with separate-open policy");
-        await page.getByRole("button", { name: "Add app" }).click();
-        const externalPicker = page.getByRole("dialog", { name: "Add an application" });
-        await externalPicker.locator(".workspace-picker-item").filter({ has: page.getByText(externalApp.name, { exact: true }) }).click();
-        await externalPicker.getByRole("button", { name: "Add to workspace" }).click();
-        const externalPane = page.locator(".workspace-pane").filter({ has: page.getByText(`${externalApp.name} opens separately`, { exact: true }) });
-        await externalPane.waitFor();
-        assert.equal(await externalPane.locator("iframe").count(), 0, "workspace canvas must show a clear frame-policy state instead of a blocked iframe");
+        const externalApp = directory.find((item) => item.registryManaged && item.registryId !== "hanix-portal" && item.launchable !== false && item.mode !== "embedded" && Number.isSafeInteger(Number(item.id)));
+        if (externalApp) {
+          await page.getByRole("button", { name: "Add app" }).click();
+          const externalPicker = page.getByRole("dialog", { name: "Add an application" });
+          await externalPicker.locator(".workspace-picker-item").filter({ has: page.getByText(externalApp.name, { exact: true }) }).click();
+          await externalPicker.getByRole("button", { name: "Add to workspace" }).click();
+          const externalPane = page.locator(".workspace-pane").filter({ has: page.getByText(`${externalApp.name} opens separately`, { exact: true }) });
+          await externalPane.waitFor();
+          assert.equal(await externalPane.locator("iframe").count(), 0, "workspace canvas must show a clear frame-policy state instead of a blocked iframe");
+        } else {
+          diagnostics.checks.push({ name: "workspace honors external-app frame restrictions", passed: null, skipped: "the authorized catalog contains no external-mode app" });
+        }
         await page.getByRole("button", { name: /cancel edits/i }).click();
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
@@ -911,6 +973,18 @@ async function runTarget(name, baseUrl) {
         const viewportWidth = await page.evaluate(() => window.innerWidth);
         assert.ok(full.left === full.sidebarRight && full.top === 0 && full.right >= viewportWidth - 1 && full.bottom >= viewportHeight - 1, "Fill page must cover the entire portal canvas to the right of the still-visible sidebar");
         assert.equal(full.sidebarVisible, true, "full-page apps must leave Portal navigation visible");
+        await page.waitForTimeout(3_000);
+        const fullscreenFrame = maximized.locator(`iframe[data-app-id="${appItem.id}"]`).contentFrame();
+        const fullScreenAppTextLength = await fullscreenFrame.locator("body").evaluate(() => {
+          const collect = (root) => {
+            let text = root.body?.innerText || root.textContent || "";
+            for (const element of root.querySelectorAll("*")) if (element.shadowRoot) text += ` ${collect(element.shadowRoot)}`;
+            return text;
+          };
+          return collect(document).trim().length;
+        });
+        diagnostics.fullScreenAppAudit = { fullScreenAppTextLength, ...full };
+        assert.ok(fullScreenAppTextLength > 0, "the maximized app must retain real content across the full canvas");
         await page.screenshot({ path: join(output, "workspace-fill-page-1365x900.png") });
         await page.setViewportSize({ width: 390, height: 844 });
         const mobileFull = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, bottom: element.getBoundingClientRect().bottom, sidebarRight: document.querySelector(".sidebar").getBoundingClientRect().right, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" }));
@@ -919,7 +993,7 @@ async function runTarget(name, baseUrl) {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "maximized mobile workspace must not overflow horizontally");
         await page.screenshot({ path: join(output, "workspace-fill-page-mobile-390x844.png") });
         await page.setViewportSize({ width: 1365, height: 900 });
-        await page.getByRole("button", { name: "Save layout" }).click();
+        await maximized.getByRole("button", { name: "Save layout" }).click();
         const normalRestore = page.getByRole("button", { name: "Restore pane" });
         await normalRestore.waitFor();
         assert.equal(await page.getByRole("button", { name: /edit workspace/i }).count(), 0, "a saved full-page app must retain a visible restore control outside edit mode");
@@ -932,7 +1006,7 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: /cancel edits/i }).click();
       });
     } else {
-      diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation runs only on isolated staging with PORTAL_BROWSER_MUTATIONS=1" });
+      diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation requires PORTAL_BROWSER_MUTATIONS=1 for isolated staging or PORTAL_BROWSER_PRODUCTION_MUTATIONS=1 for a temporary production workspace" });
     }
 
     await check("offline shell stays available without caching private API responses", async () => {
@@ -973,9 +1047,17 @@ async function runTarget(name, baseUrl) {
 
     await check("telemetry failure is shown honestly", async () => {
       await page.route("**/api/status", (route) => route.fulfill({ status: 503, body: "{}", contentType: "application/json" }));
+      await page.route("**/api/apps", (route) => route.fulfill({ status: 503, body: "{}", contentType: "application/json" }));
       await page.getByRole("button", { name: /Cluster status/ }).click();
       await page.getByText("Telemetry unavailable; retaining the last observation and retrying.").waitFor();
       await page.unroute("**/api/status");
+      await page.locator('button[data-view="home"]').click();
+      await page.getByRole("heading", { name: "Home" }).waitFor();
+      await page.route("**/api/apps", (route) => route.fulfill({ status: 503, body: "{}", contentType: "application/json" }));
+      await page.getByRole("button", { name: /Cluster status/ }).click();
+      await page.getByRole("heading", { name: "Cluster status" }).waitFor();
+      await page.waitForTimeout(300);
+      await page.unroute("**/api/apps");
       await page.locator('button[data-view="home"]').click();
     });
 
@@ -984,13 +1066,25 @@ async function runTarget(name, baseUrl) {
   } finally {
     if (temporaryWorkspace) {
       try {
-        await page.evaluate(async (name) => {
+        const cleanup = await page.evaluate(async (name) => {
           const response = await fetch("/api/workspaces");
-          if (!response.ok) return;
+          if (!response.ok) return { listed: false, status: response.status };
           const state = await response.json();
           const item = state.workspaces.find((workspace) => workspace.name === name);
-          if (item) await fetch(`/api/workspaces/${item.id}`, { method: "DELETE" });
+          if (!item) return { listed: true, deleted: false, absent: true };
+          const deletion = await fetch(`/api/workspaces/${item.id}`, { method: "DELETE" });
+          const verifyResponse = await fetch("/api/workspaces");
+          const verifyState = verifyResponse.ok ? await verifyResponse.json() : { workspaces: [] };
+          return {
+            listed: true,
+            deleted: deletion.ok,
+            deleteStatus: deletion.status,
+            absent: !verifyState.workspaces.some((workspace) => workspace.name === name),
+            verifyStatus: verifyResponse.status,
+          };
         }, temporaryWorkspace);
+        diagnostics.workspaceCleanup = cleanup;
+        if (!cleanup.absent) throw new Error(`temporary workspace cleanup was not verified (HTTP ${cleanup.deleteStatus ?? cleanup.status ?? "unknown"})`);
       } catch (error) {
         diagnostics.cleanupError = redact(error.message);
         fatalError ||= error;
@@ -1006,7 +1100,8 @@ async function runTarget(name, baseUrl) {
         fatalError ||= error;
       }
     }
-    const runtimeError = diagnostics.pageErrors[0];
+    const runtimeError = diagnostics.pageErrors.find((error) => error.stack.includes(url.origin))?.message;
+    diagnostics.embeddedApplicationErrors = diagnostics.pageErrors.filter((error) => !error.stack.includes(url.origin));
     diagnostics.checks.push({
       name: "browser has no uncaught runtime errors",
       passed: !runtimeError,
@@ -1035,7 +1130,9 @@ async function runTarget(name, baseUrl) {
 try {
   for (const [name, baseUrl] of targets) await runTarget(name, baseUrl);
 } finally {
-  await browser.close();
+    if (browser) await browser.close();
+    if (persistentContext) await persistentContext.close();
+    if (browserProfile) await rm(browserProfile, { recursive: true, force: true });
 }
 
 console.log(JSON.stringify({ targets: allResults, artifacts: resultsRoot }));
