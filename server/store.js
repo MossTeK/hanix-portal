@@ -73,6 +73,20 @@ export class PortalStore {
       user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       preferences jsonb NOT NULL DEFAULT '{}'::jsonb, updated_at timestamptz NOT NULL DEFAULT now()
     )`;
+    await this.database`CREATE TABLE IF NOT EXISTS push_subscriptions (
+      user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      endpoint text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, endpoint)
+    )`;
+    await this.database`CREATE INDEX IF NOT EXISTS push_subscriptions_endpoint_idx ON push_subscriptions (endpoint)`;
+    await this.database`CREATE TABLE IF NOT EXISTS push_health_state (
+      user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      registry_id text NOT NULL,
+      health text NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, registry_id)
+    )`;
     await this.database`CREATE TABLE IF NOT EXISTS workspace_groups (
       id bigserial PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       parent_id bigint REFERENCES workspace_groups(id) ON DELETE CASCADE,
@@ -194,6 +208,54 @@ export class PortalStore {
   /** Revoke a browser session immediately. */
   async logout(token) { if (token) await this.database`UPDATE sessions SET revoked = true WHERE token = ${token}`; }
 
+  /** Store only the endpoint token needed for payload-free Web Push delivery. */
+  async savePushSubscription(userId, endpoint) {
+    const [existing] = await this.database`SELECT 1 FROM push_subscriptions WHERE user_id = ${userId} AND endpoint = ${endpoint}`;
+    if (!existing) {
+      const [row] = await this.database`SELECT count(*)::integer AS count FROM push_subscriptions WHERE user_id = ${userId}`;
+      if (row.count >= 8) throw new Error("a maximum of eight devices can receive notifications");
+    }
+    await this.database`INSERT INTO push_subscriptions (user_id, endpoint) VALUES (${userId}, ${endpoint}) ON CONFLICT (user_id, endpoint) DO UPDATE SET created_at = now()`;
+  }
+
+  /** Return the current user's registered endpoint count without exposing endpoint tokens. */
+  async pushSubscriptionCount(userId) {
+    const [row] = await this.database`SELECT count(*)::integer AS count FROM push_subscriptions WHERE user_id = ${userId}`;
+    return row.count;
+  }
+
+  /** Remove one endpoint after an explicit local unsubscribe. */
+  async deletePushSubscription(userId, endpoint) {
+    await this.database`DELETE FROM push_subscriptions WHERE user_id = ${userId} AND endpoint = ${endpoint}`;
+  }
+
+  /** Remove all push registrations on logout or account revocation. */
+  async deletePushSubscriptions(userId) {
+    await this.database`DELETE FROM push_subscriptions WHERE user_id = ${userId}`;
+  }
+
+  /** Return active notification recipients without endpoint material. */
+  async pushRecipients() {
+    return this.database`SELECT DISTINCT users.id, users.username, users.role FROM users JOIN push_subscriptions ON push_subscriptions.user_id = users.id WHERE users.enabled`;
+  }
+
+  /** List registered endpoints only for the delivery worker. */
+  async pushEndpoints(userId) {
+    return this.database`SELECT endpoint FROM push_subscriptions WHERE user_id = ${userId}`;
+  }
+
+  /** Delete a permanently expired endpoint after a 404/410 push-service response. */
+  async deleteExpiredPushEndpoint(userId, endpoint) {
+    await this.database`DELETE FROM push_subscriptions WHERE user_id = ${userId} AND endpoint = ${endpoint}`;
+  }
+
+  /** Persist a user's health baseline and return true only on a real state transition. */
+  async updatePushHealth(userId, registryId, health) {
+    const [previous] = await this.database`SELECT health FROM push_health_state WHERE user_id = ${userId} AND registry_id = ${registryId}`;
+    await this.database`INSERT INTO push_health_state (user_id, registry_id, health) VALUES (${userId}, ${registryId}, ${health}) ON CONFLICT (user_id, registry_id) DO UPDATE SET health = EXCLUDED.health, updated_at = now()`;
+    return Boolean(previous && previous.health !== health && (previous.health === "healthy" || health === "healthy"));
+  }
+
   /** Reconcile registry applications without changing existing access grants. */
   async syncRegistryApps(applications) {
     for (const app of applications) {
@@ -261,6 +323,8 @@ export class PortalStore {
         await tx`DELETE FROM memberships WHERE user_id = ${id}`;
         for (const groupId of changes.groupIds) await tx`INSERT INTO memberships (user_id, group_id) VALUES (${id}, ${Number(groupId)}) ON CONFLICT DO NOTHING`;
       }
+      if (role !== current.role || changes.enabled === false || Array.isArray(changes.groupIds)) await tx`DELETE FROM push_health_state WHERE user_id = ${id}`;
+      if (changes.enabled === false) await tx`DELETE FROM push_subscriptions WHERE user_id = ${id}`;
     });
   }
 
@@ -271,6 +335,7 @@ export class PortalStore {
     const updated = await this.database`UPDATE users SET password_hash = ${hash}, must_change = true WHERE id = ${id} RETURNING id`;
     if (!updated.length) throw new Error("user not found");
     await this.database`UPDATE sessions SET revoked = true WHERE user_id = ${id}`;
+    await this.deletePushSubscriptions(id);
   }
 
   /** Return access groups and their member/app labels. */
@@ -294,6 +359,7 @@ export class PortalStore {
       await tx`DELETE FROM app_groups WHERE group_id = ${id}`;
       for (const userId of group.userIds ?? []) await tx`INSERT INTO memberships (user_id, group_id) VALUES (${Number(userId)}, ${id}) ON CONFLICT DO NOTHING`;
       for (const appId of group.appIds ?? []) await tx`INSERT INTO app_groups (app_id, group_id) VALUES (${Number(appId)}, ${id}) ON CONFLICT DO NOTHING`;
+      await tx`DELETE FROM push_health_state`;
       return changed;
     });
     return result;
@@ -303,7 +369,7 @@ export class PortalStore {
   async deleteGroup(id) {
     const [group] = await this.database`SELECT name FROM groups WHERE id = ${id}`;
     if (!group || group.name === "administrators") throw new Error("protected or unknown group");
-    await this.database`DELETE FROM groups WHERE id = ${id}`;
+    await this.database.begin(async (tx) => { await tx`DELETE FROM groups WHERE id = ${id}`; await tx`DELETE FROM push_health_state`; });
   }
 
   /** Return the newest redacted Portal audit entries. */

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PortalStore } from "./store.js";
 import { readCalendar, readFeed } from "./widgets.js";
+import { sendPayloadFreePush, validatePushEndpoint, validateVapidCredential } from "./web-push.js";
 
 const root = new URL("../dist/", import.meta.url);
 const endpoints = (process.env.HANIX_PORTAL_ENDPOINTS ?? "127.0.0.1").split(",");
@@ -228,6 +229,26 @@ export async function registryApps(
   return [];
 }
 
+/** Send generic payload-free push notices only for authorized app health transitions. */
+export async function pollPushHealth(identity, credential, fetchImpl = fetch, etcdBases) {
+  if (!credential) return;
+  const catalog = await registryApps({ id: 0, username: "portal-notification-worker", role: "administrator", must_change: false }, identity, etcdBases, fetchImpl);
+  if (!catalog.length) return;
+  for (const user of await identity.pushRecipients()) {
+    const grants = user.role === "administrator" ? null : new Set((await identity.apps(user)).map((app) => String(app.registryId)).filter(Boolean));
+    const visibleApps = catalog.filter((app) => app.registryManaged && (!grants || grants.has(String(app.registryId))));
+    for (const app of visibleApps) {
+      if (!await identity.updatePushHealth(user.id, app.registryId, app.health)) continue;
+      for (const { endpoint } of await identity.pushEndpoints(user.id)) {
+        try {
+          const response = await sendPayloadFreePush(endpoint, credential, fetchImpl);
+          if (response.status === 404 || response.status === 410) await identity.deleteExpiredPushEndpoint(user.id, endpoint);
+        } catch {}
+      }
+    }
+  }
+}
+
 /** Create the Bun HTTP application. */
 export async function createServer() {
   const controllerUrls = (process.env.HANIX_PORTAL_CONTROLLER_URLS ?? "")
@@ -247,6 +268,24 @@ export async function createServer() {
   const identity = new PortalStore(databaseUrl, process.env.HANIX_PORTAL_LEGACY_DB ?? "/srv/hanix/apps/hanix-portal/portal.db");
   await identity.initialize();
   await identity.bootstrap();
+  const vapidCredentialFile = process.env.HANIX_PORTAL_VAPID_CREDENTIAL_FILE
+    ?? (process.env.CREDENTIALS_DIRECTORY ? `${process.env.CREDENTIALS_DIRECTORY}/hanix-portal-vapid` : null);
+  const vapidCredential = vapidCredentialFile ? validateVapidCredential(await readFile(vapidCredentialFile, "utf8")) : null;
+  let pushPollTimer;
+  let pushPollRunning = false;
+  const pushTestLastSent = new Map();
+  const schedulePushPoll = () => {
+    if (!vapidCredential) return;
+    pushPollTimer = setTimeout(async () => {
+      if (!pushPollRunning) {
+        pushPollRunning = true;
+        try { await pollPushHealth(identity, vapidCredential); } catch {}
+        pushPollRunning = false;
+      }
+      schedulePushPoll();
+    }, 30_000);
+    pushPollTimer.unref?.();
+  };
   if (process.env.HANIX_PORTAL_OIDC_ISSUER && process.env.HANIX_PORTAL_OIDC_CLIENT_ID && process.env.HANIX_PORTAL_OIDC_REDIRECT_URI && process.env.CREDENTIALS_DIRECTORY) {
     await identity.saveProvider({
       name: "Authentik",
@@ -310,6 +349,49 @@ export async function createServer() {
       if (url.pathname === "/api/me") {
         return session ? Response.json({ username: session.username, role: session.role, mustChange: Boolean(session.must_change) }) : Response.json({ error: "authentication required" }, { status: 401 });
       }
+      if (url.pathname === "/api/push/config" && request.method === "GET") {
+        if (!session || session.must_change) return Response.json({ error: "authentication required" }, { status: 401 });
+        return Response.json({ enabled: Boolean(vapidCredential), publicKey: vapidCredential?.publicKey ?? null });
+      }
+      if (url.pathname === "/api/push/subscription" && request.method === "GET") {
+        if (!session || session.must_change) return Response.json({ error: "authentication required" }, { status: 401 });
+        return Response.json({ count: await identity.pushSubscriptionCount(session.id) });
+      }
+      if (url.pathname === "/api/push/subscription" && request.method === "PUT") {
+        if (!session || session.must_change) return Response.json({ error: "authentication required" }, { status: 401 });
+        if (!vapidCredential) return Response.json({ error: "push notifications are not configured" }, { status: 503 });
+        try {
+          const endpoint = validatePushEndpoint((await request.json())?.endpoint);
+          await identity.savePushSubscription(session.id, endpoint);
+          return Response.json({ status: "subscribed" }, { status: 201 });
+        } catch (error) { return Response.json({ error: error.message }, { status: 400 }); }
+      }
+      if (url.pathname === "/api/push/subscription" && request.method === "DELETE") {
+        if (!session || session.must_change) return Response.json({ error: "authentication required" }, { status: 401 });
+        try {
+          const endpoint = validatePushEndpoint((await request.json())?.endpoint);
+          await identity.deletePushSubscription(session.id, endpoint);
+          return Response.json({ status: "unsubscribed" });
+        } catch (error) { return Response.json({ error: error.message }, { status: 400 }); }
+      }
+      if (url.pathname === "/api/push/test" && request.method === "POST") {
+        if (!session || session.must_change) return Response.json({ error: "authentication required" }, { status: 401 });
+        if (!vapidCredential) return Response.json({ error: "push notifications are not configured" }, { status: 503 });
+        const endpointsForUser = await identity.pushEndpoints(session.id);
+        if (!endpointsForUser.length) return Response.json({ error: "this device is not subscribed" }, { status: 409 });
+        const previousTest = pushTestLastSent.get(session.id) ?? 0;
+        if (Date.now() - previousTest < 15_000) return Response.json({ error: "wait before sending another test notification" }, { status: 429 });
+        pushTestLastSent.set(session.id, Date.now());
+        let delivered = 0;
+        for (const { endpoint } of endpointsForUser) {
+          try {
+            const response = await sendPayloadFreePush(endpoint, vapidCredential);
+            if (response.ok) delivered += 1;
+            else if (response.status === 404 || response.status === 410) await identity.deleteExpiredPushEndpoint(session.id, endpoint);
+          } catch {}
+        }
+        return delivered ? Response.json({ status: "sent" }) : Response.json({ error: "push service did not accept the notification" }, { status: 502 });
+      }
       if (url.pathname === "/api/password" && request.method === "POST") {
         const token = request.headers.get("cookie")?.match(/hanix_session=([^;]+)/)?.[1];
         const body = await request.json();
@@ -317,6 +399,7 @@ export async function createServer() {
       }
       if (url.pathname === "/api/logout" && request.method === "POST") {
         await identity.logout(request.headers.get("cookie")?.match(/hanix_session=([^;]+)/)?.[1]);
+        if (session) await identity.deletePushSubscriptions(session.id);
         return Response.json({ status: "ok" }, { headers: { "set-cookie": "hanix_session=; Max-Age=0; HttpOnly; SameSite=Strict; Secure; Path=/" } });
       }
       if (url.pathname === "/api/events") {
@@ -500,6 +583,8 @@ export async function createServer() {
       }
     },
   });
+  schedulePushPoll();
+  server.stopPortalNotifications = () => clearTimeout(pushPollTimer);
   server.portalStore = identity;
   return server;
 }

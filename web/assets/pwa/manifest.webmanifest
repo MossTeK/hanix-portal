@@ -1,6 +1,7 @@
 {
   "name": "HaNix Portal",
   "short_name": "HaNix",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

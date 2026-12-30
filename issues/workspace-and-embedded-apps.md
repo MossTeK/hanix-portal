@@ -19,6 +19,7 @@
 ### Sidebar app navigation
 
 - [ ] Put authorized applications under the collapsible **Home** navigation group.
+- [ ] Exclude HaNix Portal itself from the user-facing Home launcher, Home editor app list and workspace app picker while retaining its registry/deployment record.
 - [ ] Keep each authorized app reachable from the Home group without opening an unsolicited browser window.
 - [ ] Opening an embedded app from the sidebar renders it in the portal content area alongside the sidebar; app navigation remains available.
 - [ ] Respect each user's existing app permissions and distinguish apps that cannot be embedded.
@@ -37,6 +38,7 @@
 - [ ] Workspace app panes render the authorized app inside the portal canvas rather than presenting only a new-tab link.
 - [ ] Remove the in-pane "open in a new tab" fallback from the normal embedded-app experience; show a clear in-portal load/access error only when embedding is actually unavailable.
 - [ ] Make the pane full-screen control fill the usable portal page while retaining an obvious exit action.
+- [ ] Keep the HaNix sidebar visible when an app or workspace item is maximized; fill the entire canvas to its right on desktop and mobile.
 - [ ] Ensure embedded app pane sizes follow canvas resize and maximize state.
 
 ### Remove unrelated history panel

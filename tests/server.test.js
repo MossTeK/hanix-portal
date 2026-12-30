@@ -8,6 +8,7 @@ import { IdentityStore } from "../server/auth.js";
 import { PortalStore } from "../server/store.js";
 import { validatePublicUrl } from "../server/widgets.js";
 import { validateWidgetConfig } from "../server/store.js";
+import { generateVapidCredential } from "../server/web-push.js";
 
 function databaseUrl(name) {
   const url = new URL(process.env.HANIX_PORTAL_TEST_ADMIN_URL);
@@ -195,7 +196,9 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
   const passwordFile = join(directory, "bootstrap-password");
   const bootstrapPassword = "secure-portal-bootstrap-test-password";
   writeFileSync(passwordFile, bootstrapPassword);
-  const previous = Object.fromEntries(["HANIX_PORTAL_DATABASE_URL", "HANIX_PORTAL_LEGACY_DB", "HANIX_PORTAL_BOOTSTRAP", "HANIX_PORTAL_BOOTSTRAP_PASSWORD_FILE", "HANIX_PORTAL_PORT", "HANIX_PORTAL_OIDC_ISSUER", "HANIX_PORTAL_OIDC_CLIENT_ID", "HANIX_PORTAL_OIDC_REDIRECT_URI", "HANIX_PORTAL_CONTROLLER_URLS", "CREDENTIALS_DIRECTORY"].map((key) => [key, process.env[key]]));
+  const vapidCredentialFile = join(directory, "vapid-credential.json");
+  writeFileSync(vapidCredentialFile, JSON.stringify(await generateVapidCredential()), { mode: 0o600 });
+  const previous = Object.fromEntries(["HANIX_PORTAL_DATABASE_URL", "HANIX_PORTAL_LEGACY_DB", "HANIX_PORTAL_BOOTSTRAP", "HANIX_PORTAL_BOOTSTRAP_PASSWORD_FILE", "HANIX_PORTAL_PORT", "HANIX_PORTAL_OIDC_ISSUER", "HANIX_PORTAL_OIDC_CLIENT_ID", "HANIX_PORTAL_OIDC_REDIRECT_URI", "HANIX_PORTAL_CONTROLLER_URLS", "HANIX_PORTAL_VAPID_CREDENTIAL_FILE", "CREDENTIALS_DIRECTORY"].map((key) => [key, process.env[key]]));
   const submitted = [];
   let controllerUnavailable = false;
   const controller = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
@@ -217,6 +220,7 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     HANIX_PORTAL_OIDC_CLIENT_ID: "",
     HANIX_PORTAL_OIDC_REDIRECT_URI: "",
     HANIX_PORTAL_CONTROLLER_URLS: `http://127.0.0.1:${controller.port}`,
+    HANIX_PORTAL_VAPID_CREDENTIAL_FILE: vapidCredentialFile,
     CREDENTIALS_DIRECTORY: "",
   });
   let server;
@@ -228,6 +232,15 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     expect(adminLogin.status).toBe(200);
     const adminCookie = adminLogin.headers.get("set-cookie").split(";", 1)[0];
     const adminHeaders = { cookie: adminCookie, "content-type": "application/json" };
+    const pushConfigResponse = await fetch(`${base}/api/push/config`, { headers: adminHeaders });
+    expect(pushConfigResponse.status).toBe(200);
+    expect(await pushConfigResponse.json()).toMatchObject({ enabled: true });
+    expect((await fetch(`${base}/api/push/test`, { method: "POST", headers: adminHeaders })).status).toBe(409);
+    const adminPushEndpoint = "https://fcm.googleapis.com/fcm/send/test-admin-endpoint";
+    expect((await fetch(`${base}/api/push/subscription`, { method: "PUT", headers: adminHeaders, body: JSON.stringify({ endpoint: adminPushEndpoint, keys: { auth: "not-stored", p256dh: "not-stored" } }) })).status).toBe(201);
+    expect(await (await fetch(`${base}/api/push/subscription`, { headers: adminHeaders })).json()).toEqual({ count: 1 });
+    expect((await fetch(`${base}/api/push/subscription`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: adminPushEndpoint }) })).status).toBe(401);
+    expect((await fetch(`${base}/api/push/subscription`, { headers: { cookie: adminCookie } })).status).toBe(200);
     expect((await fetch(`${base}/api/admin/users`, { headers: adminHeaders })).status).toBe(200);
     const fleetResponse = await fetch(`${base}/api/admin/fleet`, { headers: adminHeaders });
     expect(fleetResponse.status).toBe(200);
@@ -266,6 +279,9 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     expect(readerLogin.status).toBe(200);
     const readerCookie = readerLogin.headers.get("set-cookie").split(";", 1)[0];
     const readerHeaders = { cookie: readerCookie, "content-type": "application/json" };
+    expect(await (await fetch(`${base}/api/push/subscription`, { headers: readerHeaders })).json()).toEqual({ count: 0 });
+    const readerPushEndpoint = "https://fcm.googleapis.com/fcm/send/test-reader-endpoint";
+    expect((await fetch(`${base}/api/push/subscription`, { method: "PUT", headers: readerHeaders, body: JSON.stringify({ endpoint: readerPushEndpoint }) })).status).toBe(201);
     expect((await fetch(`${base}/api/admin/operations/${operation.operationId}`, { headers: readerHeaders })).status).toBe(403);
     expect((await (await fetch(`${base}/api/apps`, { headers: readerHeaders })).json()).map((item) => item.name)).toContain("Project board");
     const grantedFrame = await fetch(`${base}/api/apps/${app.id}/frame`, { headers: readerHeaders, redirect: "manual" });
@@ -307,13 +323,16 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
 
     await expect(server.portalStore.updateUser(1, { role: "viewer" })).rejects.toThrow("last administrator");
     await fetch(`${base}/api/logout`, { method: "POST", headers: readerHeaders });
+    expect(await server.portalStore.pushSubscriptionCount(user.id)).toBe(0);
+    await fetch(`${base}/api/push/subscription`, { method: "DELETE", headers: adminHeaders, body: JSON.stringify({ endpoint: adminPushEndpoint }) });
+    expect(await server.portalStore.pushSubscriptionCount(1)).toBe(0);
     expect((await fetch(`${base}/api/apps`, { headers: { cookie: readerCookie } })).status).toBe(401);
     const readerToken = (await readerLogin.json()).token;
     await server.portalStore.database`UPDATE sessions SET expires_at = ${Date.now() - 1} WHERE token = ${readerToken}`;
     expect(await server.portalStore.session(readerToken)).toBeNull();
   } finally {
     controller.stop();
-    if (server) { server.stop(); await server.portalStore.close(); }
+    if (server) { server.stopPortalNotifications(); server.stop(); await server.portalStore.close(); }
     for (const [key, value] of Object.entries(previous)) value === undefined ? delete process.env[key] : process.env[key] = value;
     rmSync(directory, { recursive: true, force: true });
     await dropDatabase(name);

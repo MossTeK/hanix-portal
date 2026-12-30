@@ -35,15 +35,22 @@ const redact = (value) => {
 };
 
 if (!targets.length) throw new Error("Set PORTAL_BASE_URL and optionally PORTAL_STAGING_URL.");
-if (!process.env.AKADMIN_EMAIL || !process.env.AKADMIN_PASS) {
+if (process.env.PORTAL_BROWSER_AUTHENTIK_SESSION !== "1"
+  && (!process.env.AKADMIN_EMAIL || !process.env.AKADMIN_PASS)) {
   throw new Error("Set AKADMIN_EMAIL and AKADMIN_PASS for the Authentik browser login.");
 }
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_BIN || "/run/current-system/sw/bin/google-chrome",
-  headless: true,
-  args: ["--no-sandbox"],
-});
+const authenticatedChromeSession = process.env.PORTAL_BROWSER_AUTHENTIK_SESSION === "1";
+const browser = authenticatedChromeSession
+  ? await chromium.connectOverCDP(process.env.PORTAL_BROWSER_CDP_URL || "http://127.0.0.1:9242")
+  : await chromium.launch({
+      executablePath: process.env.CHROME_BIN || "/run/current-system/sw/bin/google-chrome",
+      headless: true,
+      args: ["--no-sandbox"],
+    });
+const inheritedStorageState = authenticatedChromeSession
+  ? await browser.contexts()[0].storageState()
+  : undefined;
 const allResults = [];
 let fatalError;
 
@@ -159,7 +166,11 @@ async function runTarget(name, baseUrl) {
   const diagnostics = { target: url.origin, checks: [], trace: [], consoleErrors: [], pageErrors: [], failedRequests: [], httpErrors: [] };
   const context = await browser.newContext({
     viewport: { width: 1365, height: 900 },
-    ...(process.env.PORTAL_BROWSER_STORAGE_STATE ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE } : {}),
+    ...(inheritedStorageState
+      ? { storageState: inheritedStorageState }
+      : process.env.PORTAL_BROWSER_STORAGE_STATE
+        ? { storageState: process.env.PORTAL_BROWSER_STORAGE_STATE }
+        : {}),
   });
   const page = await context.newPage();
   const devtools = await context.newCDPSession(page);
@@ -252,6 +263,8 @@ async function runTarget(name, baseUrl) {
         const pwa = pwaResponse?.ok ? await pwaResponse.json() : null;
         const apiResponse = await fetch("/api/apps");
         const apps = apiResponse.ok ? await apiResponse.json() : [];
+        const localAppIcons = [...document.querySelectorAll("#home-app-list .app-icon img")];
+        await Promise.all(localAppIcons.map((image) => image.decode().catch(() => null)));
         return {
           brand: [...document.querySelectorAll(".brand img")].map((image) => ({ src: new URL(image.src).pathname, loaded: image.complete && image.naturalWidth > 0 })),
           assetManifestStatus: assetManifestResponse.status,
@@ -266,7 +279,7 @@ async function runTarget(name, baseUrl) {
             active: registration.active?.state ?? null,
           })) : [],
           apps: apps.map((item) => ({ id: item.id, registryId: item.registryId, name: item.name })),
-          appIcons: [...document.querySelectorAll("#home-app-list .app-icon img")].map((image) => ({ src: new URL(image.src).pathname, loaded: image.complete && image.naturalWidth > 0 })),
+          appIcons: localAppIcons.map((image) => ({ src: new URL(image.src).pathname, loaded: image.complete && image.naturalWidth > 0 })),
           unlabeledButtons: [...document.querySelectorAll("button")].filter((button) => !button.getAttribute("aria-label") && !button.title && !button.innerText.trim()).length,
         };
       });
@@ -378,6 +391,7 @@ async function runTarget(name, baseUrl) {
       assert.ok(app, "the authorized directory must include a launchable app approved for embedding");
       await page.getByRole("button", { name: "Apps", exact: true }).click();
       assert.equal(await page.getByRole("button", { name: `Add ${app.name}` }).count(), 1, "the inspector must list the real authorized embedded app");
+      assert.equal(await page.getByRole("button", { name: "Add HaNix Portal" }).count(), 0, "the Portal must not list itself as an application to add");
       await page.getByRole("tab", { name: "Layout" }).click();
       await page.getByRole("button", { name: "Use Home template" }).click();
       await page.locator("#home-clock-slot .home-top-clock").waitFor();
@@ -419,9 +433,13 @@ async function runTarget(name, baseUrl) {
       if (!new URL(app.url).hostname.endsWith(".example.test")) {
         await frame.scrollIntoViewIfNeeded();
         const embeddedFrame = frame.contentFrame();
-        const embeddedContent = embeddedFrame.locator("body > *").first();
+        const embeddedContent = embeddedFrame.locator("body *:visible").first();
         await embeddedContent.waitFor({ state: "visible", timeout: 20_000 });
-        assert.ok(await embeddedFrame.locator("body > *").count() > 0, "the approved production app iframe must contain real page content");
+        const visibleElement = await embeddedContent.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          return { tagName: element.tagName.toLowerCase(), width: Math.round(bounds.width), height: Math.round(bounds.height) };
+        });
+        assert.ok(visibleElement.width > 0 && visibleElement.height > 0, "the approved production app iframe must contain a visible element");
       }
       const liveStatus = await page.evaluate(async () => {
         const response = await fetch("/api/status");
@@ -472,9 +490,15 @@ async function runTarget(name, baseUrl) {
       assert.equal(apps.status, 200);
       assert.ok(Array.isArray(apps.items));
       assert.ok(apps.items.length >= 2, "the granted user must see at least two authorized applications");
-      const launchers = apps.items.filter((item) => item.launchable !== false);
+      const portalRecord = apps.items.find((item) => item.registryId === "hanix-portal");
+      assert.ok(portalRecord?.registryManaged, "the Portal remains registered for HaNix deployment management");
+      const launchers = apps.items.filter((item) => item.launchable !== false && item.registryId !== "hanix-portal");
+      assert.equal(launchers.some((item) => item.registryId === "hanix-portal"), false, "HaNix Portal must be excluded from the user application directory");
       const forgejo = launchers.find((item) => item.registryId === "forgejo");
       if (forgejo) assert.equal(forgejo.mode, "embedded", "Forgejo's explicit HaNix frame ancestor policy must enable in-portal embedding");
+      const expectedEmbeddedApps = ["authentik", "forgejo", "outline", "resume", "vaultwarden"];
+      const actualEmbeddedApps = launchers.filter((item) => item.mode === "embedded").map((item) => item.registryId).sort();
+      assert.deepEqual(actualEmbeddedApps, expectedEmbeddedApps, "only the five apps with an explicit HaNix Portal frame allowlist may be embedded");
       const infrastructureServices = apps.items.filter((item) => item.registryManaged && item.capabilities?.web === false);
       diagnostics.catalogAudit = {
         records: apps.items.map(({ registryId, name, title, icon, lightIcon, launchable, url, mode, capabilities }) => ({ registryId, name, title, icon, lightIcon, launchable, url, mode, web: capabilities?.web })),
@@ -493,6 +517,7 @@ async function runTarget(name, baseUrl) {
       await page.locator("#home-apps-toggle").click();
       await page.waitForFunction(() => document.querySelector("#home-app-list")?.hidden === false);
       assert.equal(await page.locator("#home-app-list button").count(), launchers.length);
+      assert.equal(await page.locator("#home-app-list button").filter({ hasText: "HaNix Portal" }).count(), 0, "Home navigation must not list the Portal itself");
       const denied = await page.evaluate(async () => {
         const response = await fetch("/api/apps/2147483647/frame", { redirect: "manual" });
         return response.status;
@@ -500,6 +525,35 @@ async function runTarget(name, baseUrl) {
       assert.equal(denied, 403);
       const embeddedIndex = launchers.findIndex((item) => item.mode === "embedded");
       assert.notEqual(embeddedIndex, -1, "a registered embedded app is required for the navigation check");
+      diagnostics.applicationEmbedAudit = [];
+      for (const item of launchers.filter((candidate) => candidate.mode === "embedded")) {
+        await page.locator("#home-app-list button").filter({ hasText: item.name }).click();
+        const appFrame = page.locator(`#apps iframe[data-app-id="${item.id}"]`);
+        await appFrame.waitFor({ state: "visible", timeout: 20_000 });
+        const appContent = appFrame.contentFrame().locator("body *:visible").first();
+        await appContent.waitFor({ state: "visible", timeout: 20_000 });
+        const frameDetails = await appContent.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          return {
+            url: `${location.origin}${location.pathname}`,
+            title: document.title,
+            visibleElement: element.tagName.toLowerCase(),
+            width: Math.round(bounds.width),
+            height: Math.round(bounds.height),
+          };
+        });
+        assert.ok(frameDetails.width > 0 && frameDetails.height > 0, `${item.registryId} must render a visible element inside its Portal iframe`);
+        const layout = await page.evaluate(() => {
+          const bounds = (selector) => {
+            const rect = document.querySelector(selector)?.getBoundingClientRect();
+            return rect ? { left: Math.round(rect.left), top: Math.round(rect.top), right: Math.round(rect.right), bottom: Math.round(rect.bottom), width: Math.round(rect.width), height: Math.round(rect.height) } : null;
+          };
+          return { sidebar: bounds(".sidebar"), workspace: bounds("main.workspace"), appArea: bounds("#apps"), viewportWidth: innerWidth };
+        });
+        assert.ok(layout.sidebar && layout.appArea && layout.sidebar.right === layout.appArea.left && layout.appArea.right >= layout.viewportWidth - 1, `${item.registryId} must fill the portal canvas beside the persistent sidebar`);
+        await page.screenshot({ path: join(output, `app-${item.registryId}.png`) });
+        diagnostics.applicationEmbedAudit.push({ registryId: item.registryId, mode: item.mode, frame: frameDetails, layout });
+      }
       const embedded = launchers[embeddedIndex];
       const embeddedButton = page.locator("#home-app-list button").filter({ hasText: embedded.name });
       await embeddedButton.click();
@@ -511,6 +565,26 @@ async function runTarget(name, baseUrl) {
         return recent.some((item) => String(item.id) === String(id));
       }, embedded.id);
       assert.equal(recentCacheUpdated, true, "opening an authorized app must update the recent-app cache");
+      const appCanvas = async () => page.evaluate(() => {
+        const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+        const canvas = document.querySelector("#apps").getBoundingClientRect();
+        return { sidebarRight: Math.round(sidebar.right), canvasLeft: Math.round(canvas.left), canvasRight: Math.round(canvas.right), width: innerWidth, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" };
+      });
+      let appCanvasBounds = await appCanvas();
+      assert.equal(appCanvasBounds.canvasLeft, appCanvasBounds.sidebarRight, "an opened app must start directly beside the persistent sidebar");
+      assert.ok(appCanvasBounds.canvasRight >= appCanvasBounds.width - 1, "an opened app must fill the remaining desktop width");
+      assert.equal(appCanvasBounds.sidebarVisible, true);
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      appCanvasBounds = await appCanvas();
+      assert.equal(appCanvasBounds.canvasLeft, appCanvasBounds.sidebarRight, "the app canvas must follow the collapsed desktop sidebar");
+      await page.setViewportSize({ width: 390, height: 844 });
+      appCanvasBounds = await appCanvas();
+      assert.equal(appCanvasBounds.canvasLeft, appCanvasBounds.sidebarRight, "the mobile app canvas must remain beside the visible sidebar");
+      assert.equal(appCanvasBounds.canvasRight, 390, "the mobile app must fill the rest of the viewport");
+      assert.equal(appCanvasBounds.sidebarVisible, true);
+      await page.screenshot({ path: join(output, `app-canvas-mobile-${embedded.registryId}-390x844.png`) });
+      await page.setViewportSize({ width: 1365, height: 900 });
+      await page.getByRole("button", { name: "Expand sidebar" }).click();
       await page.locator('button[data-view="home"]').click();
       const external = launchers.find((item) => item.mode === "external");
       assert.ok(external, "at least one approved app must exercise the in-portal app flow");
@@ -677,7 +751,9 @@ async function runTarget(name, baseUrl) {
         await page.screenshot({ path: join(output, "workspace-app-picker-1365x900.png") });
         const pickerCount = await appPicker.locator(".workspace-picker-item").count();
         const pickerDebug = await appPicker.evaluate((dialog) => ({ open: dialog.open, kind: dialog.dataset.kind, children: dialog.querySelector(".workspace-picker-list")?.children.length ?? -1, text: dialog.querySelector(".workspace-picker-list")?.textContent ?? "" }));
-        assert.equal(pickerCount, directory.filter((item) => item.launchable !== false && Number.isSafeInteger(Number(item.id))).length, `app picker must list launchable authorized apps (${pickerCount} displayed; ${directory.length} API records; ${JSON.stringify(pickerDebug)})`);
+        const selectableApps = directory.filter((item) => item.launchable !== false && item.registryId !== "hanix-portal" && Number.isSafeInteger(Number(item.id)));
+        assert.equal(pickerCount, selectableApps.length, `app picker must list launchable authorized apps except the Portal itself (${pickerCount} displayed; ${directory.length} API records; ${JSON.stringify(pickerDebug)})`);
+        assert.equal(await appPicker.getByRole("button", { name: /HaNix Portal/ }).count(), 0, "workspace app selection must not offer the Portal itself");
         await appPicker.locator(".workspace-picker-item").filter({ has: page.getByText(appItem.name, { exact: true }) }).click();
         await appPicker.getByRole("button", { name: "Add to workspace" }).click();
         const resizeHandle = page.getByRole("button", { name: `Resize ${appItem.name}` });
@@ -757,14 +833,20 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: "Fill page" }).click();
         const maximized = page.locator(".workspace-pane.maximized");
         await maximized.waitFor();
-        const full = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, top: element.getBoundingClientRect().top, right: element.getBoundingClientRect().right, bottom: element.getBoundingClientRect().bottom, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }));
+        const full = await maximized.evaluate((element) => {
+          const pane = element.getBoundingClientRect();
+          const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+          return { left: pane.left, top: pane.top, right: pane.right, bottom: pane.bottom, width: pane.width, height: pane.height, sidebarRight: sidebar.right, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" };
+        });
         const viewportHeight = await page.evaluate(() => window.innerHeight);
         const viewportWidth = await page.evaluate(() => window.innerWidth);
-        assert.ok(full.left === 0 && full.top === 0 && full.right >= viewportWidth - 1 && full.bottom >= viewportHeight - 1, "Fill page must cover the full viewport, including the sidebar area");
+        assert.ok(full.left === full.sidebarRight && full.top === 0 && full.right >= viewportWidth - 1 && full.bottom >= viewportHeight - 1, "Fill page must cover the entire portal canvas to the right of the still-visible sidebar");
+        assert.equal(full.sidebarVisible, true, "full-page apps must leave Portal navigation visible");
         await page.screenshot({ path: join(output, "workspace-fill-page-1365x900.png") });
         await page.setViewportSize({ width: 390, height: 844 });
-        const mobileFull = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, bottom: element.getBoundingClientRect().bottom }));
-        assert.ok(mobileFull.left >= 0 && mobileFull.right <= 390 && mobileFull.bottom >= 843, "full-screen pane must stay inside the usable mobile viewport");
+        const mobileFull = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, bottom: element.getBoundingClientRect().bottom, sidebarRight: document.querySelector(".sidebar").getBoundingClientRect().right, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" }));
+        assert.ok(mobileFull.left === mobileFull.sidebarRight && mobileFull.right <= 390 && mobileFull.bottom >= 843, "mobile full-screen pane must fill the area beside the persistent sidebar");
+        assert.equal(mobileFull.sidebarVisible, true, "mobile full-page apps must leave Portal navigation visible");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "maximized mobile workspace must not overflow horizontally");
         await page.screenshot({ path: join(output, "workspace-fill-page-mobile-390x844.png") });
         await page.setViewportSize({ width: 1365, height: 900 });
@@ -783,6 +865,42 @@ async function runTarget(name, baseUrl) {
     } else {
       diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation runs only on isolated staging with PORTAL_BROWSER_MUTATIONS=1" });
     }
+
+    await check("offline shell stays available without caching private API responses", async () => {
+      await page.getByRole("button", { name: /Cluster status/ }).click();
+      await page.getByRole("heading", { name: "Cluster status" }).waitFor();
+      assert.equal(await page.locator("#view iframe").count(), 0, "offline shell testing must not disrupt an embedded application frame");
+      await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
+      await devtools.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+      try {
+        await page.waitForFunction(() => navigator.onLine === false);
+        const offlineBannerVisible = await page.locator(".network-status").isVisible();
+        const result = await page.evaluate(async () => {
+          let shellStatus = null;
+          let shellError = null;
+          try { shellStatus = (await fetch("/")).status; } catch (error) { shellError = error.name; }
+          try {
+            const privateApi = await fetch("/api/me");
+            return { shellStatus, shellError, apiStatus: privateApi.status, apiError: null };
+          } catch (error) {
+            return { shellStatus, shellError, apiStatus: null, apiError: error.name };
+          }
+        });
+        diagnostics.offlineAudit = { ...result, offlineBannerVisible };
+        assert.equal(offlineBannerVisible, true, "the shell must announce the offline state");
+        assert.equal(result.shellStatus, 200, "the cached Portal shell must remain available offline");
+        assert.equal(result.apiStatus, null, "the authenticated API must not return an offline cached response");
+        assert.equal(result.apiError, "TypeError", "private API reads must fail closed while offline");
+        await page.screenshot({ path: join(output, "status-offline-1365x900.png") });
+      } finally {
+        await devtools.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      }
+      await page.waitForFunction(() => navigator.onLine === true);
+      await page.waitForFunction(async () => (await fetch("/api/me")).ok);
+      await page.locator(".network-status").waitFor({ state: "hidden" });
+      await page.locator('button[data-view="home"]').click();
+      await page.getByRole("heading", { name: "Home" }).waitFor();
+    });
 
     await check("telemetry failure is shown honestly", async () => {
       await page.route("**/api/status", (route) => route.fulfill({ status: 503, body: "{}", contentType: "application/json" }));
