@@ -1163,6 +1163,22 @@ async function runTarget(name, baseUrl) {
         fatalError ||= error;
       }
     }
+    if (authenticated) await check("logout clears the session and protected application data", async () => {
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await page.getByRole("heading", { name: "Sign in" }).waitFor();
+      const access = await page.evaluate(async () => {
+        const [identity, apps, preferences] = await Promise.all([
+          fetch("/api/me"),
+          fetch("/api/apps"),
+          fetch("/api/preferences"),
+        ]);
+        return { identity: identity.status, apps: apps.status, preferences: preferences.status };
+      });
+      assert.deepEqual(access, { identity: 401, apps: 401, preferences: 401 }, "logout must clear the Portal session before protected API data can be read");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByRole("heading", { name: "Sign in" }).waitFor();
+      assert.equal(await page.locator('nav[aria-label="Primary navigation"]').count(), 0, "refresh after logout must not restore an authenticated shell from cached private data");
+    });
     const runtimeError = diagnostics.pageErrors.find((error) => error.stack.includes(url.origin))?.message;
     diagnostics.embeddedApplicationErrors = diagnostics.pageErrors.filter((error) => !error.stack.includes(url.origin));
     diagnostics.checks.push({
