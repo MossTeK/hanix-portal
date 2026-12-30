@@ -370,6 +370,64 @@ async function runTarget(name, baseUrl) {
       await page.locator(".home-desktop-pane").filter({ hasText: "Service notifications" }).waitFor({ state: "visible" });
     });
 
+    if (name === "deployed") {
+      await check("push opt-in, test delivery, and disable affect only this device", async () => {
+        await context.grantPermissions(["notifications"], { origin: url.origin });
+        await page.getByRole("button", { name: "Notification settings" }).click();
+        const dialog = page.locator("#notification-settings");
+        await dialog.waitFor({ state: "visible" });
+        const initial = await page.evaluate(async () => {
+          const registration = await navigator.serviceWorker.ready;
+          return {
+            hasSubscription: Boolean(await registration.pushManager.getSubscription()),
+            storedCount: (await (await fetch("/api/push/subscription")).json()).count,
+            enabled: (await (await fetch("/api/push/config")).json()).enabled,
+          };
+        });
+        assert.equal(initial.enabled, true, "deployed Portal must have VAPID delivery configured");
+        assert.equal(initial.hasSubscription, false, "push verification must use an isolated Chrome browser context");
+        try {
+          await page.getByRole("button", { name: "Enable push" }).click();
+          await page.getByText("Push notifications are enabled on this device.", { exact: true }).waitFor();
+          await page.waitForFunction(async () => Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription()));
+          const registeredCount = await page.evaluate(async () => (await (await fetch("/api/push/subscription")).json()).count);
+          assert.equal(registeredCount, initial.storedCount + 1, "enable must persist exactly one device subscription");
+          await page.screenshot({ path: join(output, "push-settings-enabled-1365x900.png") });
+
+          await page.getByRole("button", { name: "Send test notification" }).click();
+          await page.getByText("A test notification was sent to this device.", { exact: true }).waitFor();
+          await page.waitForFunction(async () => {
+            const registration = await navigator.serviceWorker.ready;
+            const notifications = await registration.getNotifications();
+            return notifications.some((notification) => notification.title === "HaNix Portal"
+              && notification.body === "A service status changed. Open HaNix Portal to review current authorized notices.");
+          }, null, { timeout: 20_000 });
+
+          await page.getByRole("button", { name: "Disable this device" }).click();
+          await page.waitForFunction(async () => !(await (await navigator.serviceWorker.ready).pushManager.getSubscription()));
+          const disabledCount = await page.evaluate(async () => (await (await fetch("/api/push/subscription")).json()).count);
+          assert.equal(disabledCount, initial.storedCount, "disable must remove only this device's stored endpoint");
+        } finally {
+          const cleanup = await page.evaluate(async () => {
+            const registration = await navigator.serviceWorker.ready;
+            const subscription = await registration.pushManager.getSubscription();
+            let removed = true;
+            if (subscription) {
+              const response = await fetch("/api/push/subscription", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: subscription.endpoint }) });
+              removed = response.ok;
+              await subscription.unsubscribe();
+            }
+            for (const notification of await registration.getNotifications()) notification.close();
+            return { removed, storedCount: (await (await fetch("/api/push/subscription")).json()).count };
+          });
+          assert.equal(cleanup.removed, true, "test cleanup must remove the temporary device subscription");
+          assert.equal(cleanup.storedCount, initial.storedCount, "test cleanup must preserve subscriptions belonging to other devices");
+        }
+      });
+    } else {
+      diagnostics.checks.push({ name: "push opt-in, test delivery, and disable affect only this device", passed: null, skipped: "push delivery is verified against the deployed authenticated Portal only" });
+    }
+
     await check("Home heading remains visible inside its overflow boundary", async () => {
       const visible = await page.locator(".home-heading h1").evaluate((heading) => {
         const text = heading.firstChild;

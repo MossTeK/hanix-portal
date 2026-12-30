@@ -250,7 +250,7 @@ export async function pollPushHealth(identity, credential, fetchImpl = fetch, et
 }
 
 /** Create the Bun HTTP application. */
-export async function createServer() {
+export async function createServer({ pushFetch = fetch } = {}) {
   const controllerUrls = (process.env.HANIX_PORTAL_CONTROLLER_URLS ?? "")
     .split(",")
     .map((value) => value.trim())
@@ -279,7 +279,7 @@ export async function createServer() {
     pushPollTimer = setTimeout(async () => {
       if (!pushPollRunning) {
         pushPollRunning = true;
-        try { await pollPushHealth(identity, vapidCredential); } catch {}
+        try { await pollPushHealth(identity, vapidCredential, pushFetch); } catch {}
         pushPollRunning = false;
       }
       schedulePushPoll();
@@ -379,18 +379,19 @@ export async function createServer() {
         if (!vapidCredential) return Response.json({ error: "push notifications are not configured" }, { status: 503 });
         const endpointsForUser = await identity.pushEndpoints(session.id);
         if (!endpointsForUser.length) return Response.json({ error: "this device is not subscribed" }, { status: 409 });
+        let endpoint;
+        try { endpoint = validatePushEndpoint((await request.json())?.endpoint); }
+        catch (error) { return Response.json({ error: error.message }, { status: 400 }); }
+        if (!endpointsForUser.some((subscription) => subscription.endpoint === endpoint)) return Response.json({ error: "this device is not subscribed" }, { status: 403 });
         const previousTest = pushTestLastSent.get(session.id) ?? 0;
         if (Date.now() - previousTest < 15_000) return Response.json({ error: "wait before sending another test notification" }, { status: 429 });
         pushTestLastSent.set(session.id, Date.now());
-        let delivered = 0;
-        for (const { endpoint } of endpointsForUser) {
-          try {
-            const response = await sendPayloadFreePush(endpoint, vapidCredential);
-            if (response.ok) delivered += 1;
-            else if (response.status === 404 || response.status === 410) await identity.deleteExpiredPushEndpoint(session.id, endpoint);
-          } catch {}
-        }
-        return delivered ? Response.json({ status: "sent" }) : Response.json({ error: "push service did not accept the notification" }, { status: 502 });
+        try {
+          const response = await sendPayloadFreePush(endpoint, vapidCredential, pushFetch);
+          if (response.ok) return Response.json({ status: "sent" });
+          if (response.status === 404 || response.status === 410) await identity.deleteExpiredPushEndpoint(session.id, endpoint);
+          return Response.json({ error: "push service did not accept the notification" }, { status: 502 });
+        } catch { return Response.json({ error: "push service did not accept the notification" }, { status: 502 }); }
       }
       if (url.pathname === "/api/password" && request.method === "POST") {
         const token = request.headers.get("cookie")?.match(/hanix_session=([^;]+)/)?.[1];

@@ -200,6 +200,7 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
   writeFileSync(vapidCredentialFile, JSON.stringify(await generateVapidCredential()), { mode: 0o600 });
   const previous = Object.fromEntries(["HANIX_PORTAL_DATABASE_URL", "HANIX_PORTAL_LEGACY_DB", "HANIX_PORTAL_BOOTSTRAP", "HANIX_PORTAL_BOOTSTRAP_PASSWORD_FILE", "HANIX_PORTAL_PORT", "HANIX_PORTAL_OIDC_ISSUER", "HANIX_PORTAL_OIDC_CLIENT_ID", "HANIX_PORTAL_OIDC_REDIRECT_URI", "HANIX_PORTAL_CONTROLLER_URLS", "HANIX_PORTAL_VAPID_CREDENTIAL_FILE", "CREDENTIALS_DIRECTORY"].map((key) => [key, process.env[key]]));
   const submitted = [];
+  const pushRequests = [];
   let controllerUnavailable = false;
   const controller = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
     if (controllerUnavailable) return Response.json({ error: "controller operations are unavailable" }, { status: 503 });
@@ -225,7 +226,10 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
   });
   let server;
   try {
-    server = await createServer();
+    server = await createServer({ pushFetch: async (endpoint, options) => {
+      pushRequests.push({ endpoint: String(endpoint), method: options.method });
+      return new Response(null, { status: 201 });
+    } });
     const base = `http://localhost:${server.port}`;
     const login = async (username, password) => fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username, password }) });
     const adminLogin = await login("admin", bootstrapPassword);
@@ -238,7 +242,14 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     expect((await fetch(`${base}/api/push/test`, { method: "POST", headers: adminHeaders })).status).toBe(409);
     const adminPushEndpoint = "https://fcm.googleapis.com/fcm/send/test-admin-endpoint";
     expect((await fetch(`${base}/api/push/subscription`, { method: "PUT", headers: adminHeaders, body: JSON.stringify({ endpoint: adminPushEndpoint, keys: { auth: "not-stored", p256dh: "not-stored" } }) })).status).toBe(201);
-    expect(await (await fetch(`${base}/api/push/subscription`, { headers: adminHeaders })).json()).toEqual({ count: 1 });
+    const secondPushEndpoint = "https://updates.push.services.mozilla.com/wpush/v2/test-admin-endpoint";
+    expect((await fetch(`${base}/api/push/subscription`, { method: "PUT", headers: adminHeaders, body: JSON.stringify({ endpoint: secondPushEndpoint }) })).status).toBe(201);
+    const unownedPushEndpoint = "https://web.push.apple.com/wpush/v2/not-owned";
+    expect((await fetch(`${base}/api/push/test`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ endpoint: unownedPushEndpoint }) })).status).toBe(403);
+    expect(pushRequests).toEqual([]);
+    expect((await fetch(`${base}/api/push/test`, { method: "POST", headers: adminHeaders, body: JSON.stringify({ endpoint: adminPushEndpoint }) })).status).toBe(200);
+    expect(pushRequests).toEqual([{ endpoint: adminPushEndpoint, method: "POST" }]);
+    expect(await (await fetch(`${base}/api/push/subscription`, { headers: adminHeaders })).json()).toEqual({ count: 2 });
     expect((await fetch(`${base}/api/push/subscription`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: adminPushEndpoint }) })).status).toBe(401);
     expect((await fetch(`${base}/api/push/subscription`, { headers: { cookie: adminCookie } })).status).toBe(200);
     expect((await fetch(`${base}/api/admin/users`, { headers: adminHeaders })).status).toBe(200);
@@ -325,6 +336,7 @@ test("enforces identity lifecycle, group grants, and backend authorization", asy
     await fetch(`${base}/api/logout`, { method: "POST", headers: readerHeaders });
     expect(await server.portalStore.pushSubscriptionCount(user.id)).toBe(0);
     await fetch(`${base}/api/push/subscription`, { method: "DELETE", headers: adminHeaders, body: JSON.stringify({ endpoint: adminPushEndpoint }) });
+    await fetch(`${base}/api/push/subscription`, { method: "DELETE", headers: adminHeaders, body: JSON.stringify({ endpoint: secondPushEndpoint }) });
     expect(await server.portalStore.pushSubscriptionCount(1)).toBe(0);
     expect((await fetch(`${base}/api/apps`, { headers: { cookie: readerCookie } })).status).toBe(401);
     const readerToken = (await readerLogin.json()).token;

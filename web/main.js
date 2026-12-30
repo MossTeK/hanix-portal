@@ -1102,7 +1102,10 @@ function startShell(user) {
     if (event.target.closest("[data-push-disable]")) { await disablePush(); return; }
     if (event.target.closest("[data-push-close]")) { view.querySelector("#notification-settings")?.close(); return; }
     if (event.target.closest("[data-push-test]")) {
-      const result = await request("/api/push/test", { method: "POST" });
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (!subscription) { setPushStatus("Enable push notifications on this device before sending a test."); await refreshPushSettings(); return; }
+      const result = await request("/api/push/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: subscription.endpoint }) });
       setPushStatus(result.response.ok ? "A test notification was sent to this device." : result.body.error || "The test notification could not be sent.");
       return;
     }
