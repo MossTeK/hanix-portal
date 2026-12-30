@@ -779,6 +779,7 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: /edit workspace/i }).waitFor();
         assert.equal(await page.getByRole("button", { name: "New workspace", exact: true }).isEnabled(), true, "restoring a full-page app must return to the usable workspace controls");
         await page.getByRole("button", { name: /edit workspace/i }).click();
+        assert.equal(await page.getByRole("button", { name: /cancel edits/i }).isVisible(), true, "workspace editing controls must remain clickable after restoring an embedded app");
         await page.getByRole("button", { name: /cancel edits/i }).click();
       });
     } else {
