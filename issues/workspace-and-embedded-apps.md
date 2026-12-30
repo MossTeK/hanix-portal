@@ -54,6 +54,7 @@
 - [x] Verify PWA notification opt-in, push delivery to the current device only, disable/unsubscribe cleanup, and in-app fallback when browser permission is denied.
 - [ ] Verify installability and launch behavior on supported desktop, Android and iOS devices.
 - [x] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
+- [ ] Restore a healthy Portal owner and public route after the .48 controller/ownership incident, then verify the exact .48 revision on all three fleet nodes before acceptance.
 
 ## Latest verification attempt
 
