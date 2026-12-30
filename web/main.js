@@ -99,6 +99,7 @@ function startShell(user) {
   const frameParking = document.querySelector("#frame-parking");
   const opened = new Map();
   const workspaceFrames = new Map();
+  let sessionActive = true;
   let workspaceState = { groups: [], workspaces: [] };
   let workspaceLoadSequence = 0;
   let selectedWorkspace = null;
@@ -348,6 +349,7 @@ function startShell(user) {
         "/api/admin/fleet",
       ].map((endpoint) => request(endpoint)),
     );
+    if (!sessionActive) return;
     const data = records[4].body || {};
     ["users", "groups", "admin-apps", "audit"].forEach((id, index) => {
       const target = document.querySelector(`#${id}`);
@@ -575,7 +577,7 @@ function startShell(user) {
   }
   async function loadApps() {
     const result = await request("/api/apps");
-    if (!result.response.ok) return;
+    if (!result.response.ok || !sessionActive) return;
     const directory = result.body.filter((item) => item.launchable !== false && !isPortalCatalogEntry(item));
     if (!registryIconAssets.size) {
       try {
@@ -583,6 +585,7 @@ function startShell(user) {
         registryIconAssets = new Map((assets?.registryIcons ?? []).map((item) => [item.id, item]));
       } catch { registryIconAssets = new Map(); }
     }
+    if (!sessionActive) return;
     applicationDirectory = directory;
     applicationDirectoryLoaded = true;
     if (preferencesLoaded && Array.isArray(preferences.homeDesktop)) {
@@ -590,10 +593,12 @@ function startShell(user) {
       const safeLayout = preferences.homeDesktop.filter((element) => element.type !== "app" || authorizedIds.has(Number(element.appId)));
       if (safeLayout.length !== preferences.homeDesktop.length) {
         const cleaned = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: safeLayout }) });
+        if (!sessionActive) return;
         if (cleaned.response.ok) preferences = cleaned.body;
       }
     }
     const target = document.querySelector("#home-app-list");
+    if (!sessionActive || !target) return;
     target.replaceChildren();
     directory.forEach((item) => {
       const button = document.createElement("button");
@@ -1058,6 +1063,8 @@ function startShell(user) {
     .querySelector("#profile")
     .addEventListener("click", () => render("profile"));
   document.querySelector("#logout").addEventListener("click", async () => {
+    sessionActive = false;
+    workspaceLoadSequence += 1;
     try {
       const registration = await navigator.serviceWorker?.getRegistration();
       const subscription = await registration?.pushManager?.getSubscription();
@@ -1067,6 +1074,22 @@ function startShell(user) {
       }
       await fetch("/api/logout", { method: "POST" });
     } catch {}
+    for (const entry of opened.values()) entry.frame.remove();
+    opened.clear();
+    for (const frame of workspaceFrames.values()) frame.remove();
+    workspaceFrames.clear();
+    frameParking.replaceChildren();
+    workspaceState = { groups: [], workspaces: [] };
+    selectedWorkspace = null;
+    workspaceDraft = null;
+    preferences = {};
+    applicationDirectory = [];
+    preferencesLoaded = false;
+    applicationDirectoryLoaded = false;
+    homeDesktopLoaded = false;
+    homeDraft = null;
+    window.hanixRefreshStatus = undefined;
+    delete window.hanixStatusAt;
     renderLogin();
   });
   document.querySelector("#home-apps-toggle").addEventListener("click", (event) => {
@@ -1256,6 +1279,7 @@ function startShell(user) {
   });
   setCollapsed(localStorage.getItem("hanix-sidebar-collapsed") === "true");
   request("/api/preferences").then(async (result) => {
+    if (!sessionActive) return;
     preferences = result.response.ok ? result.body : {};
     preferencesLoaded = true;
     document.body.dataset.preferencesLoaded = "true";
@@ -1268,7 +1292,7 @@ function startShell(user) {
     renderRecentApps();
     const layout = document.querySelector("#home-layout");
     if (layout) layout.value = preferences.homeLayout || "cards";
-    if (applicationDirectoryLoaded) await ensureHomeDesktop();
+    if (sessionActive && applicationDirectoryLoaded) await ensureHomeDesktop();
   });
   render("home");
   loadWorkspaces();
@@ -1276,7 +1300,7 @@ function startShell(user) {
   async function loadWorkspaces() {
     const sequence = ++workspaceLoadSequence;
     const result = await request("/api/workspaces");
-    if (!result.response.ok || sequence !== workspaceLoadSequence) return;
+    if (!sessionActive || !result.response.ok || sequence !== workspaceLoadSequence) return;
     workspaceState = result.body;
     const liveFrameKeys = new Set(workspaceState.workspaces.flatMap((workspace) => workspace.layout
       .filter((element) => element.type === "app")
@@ -1311,6 +1335,7 @@ function startShell(user) {
 
   function renderWorkspaceNavigation() {
     const target = document.querySelector("#workspace-nav");
+    if (!sessionActive || !target) return;
     target.replaceChildren();
     if (workspaceState.workspaces.length) {
       const label = document.createElement("p"); label.className = "nav-label"; label.textContent = "WORKSPACES"; target.append(label);
