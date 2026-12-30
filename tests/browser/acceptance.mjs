@@ -890,6 +890,7 @@ async function runTarget(name, baseUrl) {
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
         await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+      assert.equal(await page.locator(".workspace-pane.app-pane:not(.maximized) > header").evaluate((header) => getComputedStyle(header).display), "none", "normal app panes must not add Portal window chrome around the native app UI");
         const persistedElement = page.locator(".workspace-pane").filter({ hasText: appItem.name });
         await persistedElement.waitFor();
         assert.equal(await persistedElement.locator("iframe[data-app-id]").count(), 1, "authorized app embed must persist across refresh");
