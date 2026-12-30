@@ -64,6 +64,15 @@
 - Candidate: source release 0.3.35 adds a push opt-in/test/disable lifecycle check and restricts test delivery to the current device. The candidate has not been deployed or compared with the approved renders.
 - Next: complete the documented deployment path, then rerun authenticated desktop/mobile Chrome acceptance and record render comparisons before checking any item complete.
 
+### Corrective release candidate 0.3.35 (2026-12-30)
+
+- Authenticated Google Chrome with DevTools loaded the deployed Portal through `https://hanix.mossmsp.com`; Home, Authentik login, brand assets, installable PWA manifest/service worker, desktop and mobile layouts, and the notification settings control passed.
+- The visible Home application row contains Authentik, Forgejo, Outline, Resume, and Vaultwarden; HaNix Portal is excluded from the user-facing launcher. The API retains the Portal registry/deployment record.
+- Chrome accepted push opt-in and the Portal persisted the current device subscription. The test notification request then returned HTTP 502 from `/api/push/test`; the actual push provider result is not yet known. The temporary subscription was removed during cleanup.
+- The first acceptance harness run used an incognito browser context, which Chrome does not support for Push API subscriptions. The harness now uses the existing isolated Chrome profile for push checks, checks the actual notification settings control, and closes failed test dialogs so later checks remain independent.
+- Screenshots and full diagnostics are in `/home/moss/workspace/verification/portal-corrective-2026-12-30/candidate-node2-rerun/deployed/`. This run is not acceptance: push delivery failed, the remaining workspace/app checks were blocked by the open dialog before the harness recovery change, and production workspace persistence was not mutated.
+- Source 0.3.36 adds safe provider-host/status logging for push rejections and preserves the generic API error response. Its package build, flake checks, and 21 Bun tests (171 assertions) pass. This release is not yet promoted.
+
 ### Isolated Chrome regression run (local Portal, not production acceptance)
 
 - Target: `http://127.0.0.1:8081`, backed by a disposable PostgreSQL database and a local-only bootstrap account; read-only live HaNix telemetry was used.
