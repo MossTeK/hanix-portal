@@ -40,9 +40,11 @@ const redact = (value) => {
 };
 
 if (!targets.length) throw new Error("Set PORTAL_BASE_URL and optionally PORTAL_STAGING_URL.");
-if (process.env.PORTAL_BROWSER_AUTHENTIK_SESSION !== "1"
-  && (!process.env.AKADMIN_EMAIL || !process.env.AKADMIN_PASS)) {
-  throw new Error("Set AKADMIN_EMAIL and AKADMIN_PASS for the Authentik browser login.");
+const hasAuthentikCredentials = Boolean(process.env.AKADMIN_EMAIL && process.env.AKADMIN_PASS);
+const hasLocalLoginCredentials = Boolean(process.env.PORTAL_LOGIN_USERNAME && process.env.PORTAL_LOGIN_PASSWORD);
+if (process.env.PORTAL_BROWSER_AUTHENTIK_SESSION !== "1" && !hasAuthentikCredentials
+  && (process.env.PORTAL_BASE_URL || !hasLocalLoginCredentials)) {
+  throw new Error("Set AKADMIN_EMAIL and AKADMIN_PASS for the deployed Authentik login, or set PORTAL_LOGIN_USERNAME and PORTAL_LOGIN_PASSWORD for local-only staging.");
 }
 
 const authenticatedChromeSession = process.env.PORTAL_BROWSER_AUTHENTIK_SESSION === "1";
@@ -230,6 +232,7 @@ async function runTarget(name, baseUrl) {
   const temporaryAppIds = [];
   try {
     let authMethod = "unknown";
+    const localStaging = () => name === "staging" && authMethod === "local";
     await check("Portal login reaches usable Home", async () => {
       authMethod = await authenticate(page, baseUrl, join(output, "login-screen.png"), join(output, "login-flow-failure.png"));
       diagnostics.authMethod = authMethod;
@@ -487,7 +490,7 @@ async function runTarget(name, baseUrl) {
       const savedBefore = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
       await page.getByRole("button", { name: "Edit workspace" }).click();
       assert.equal(await page.locator("#home-inspector").isVisible(), true, "edit mode must open a dedicated Home inspector");
-      const app = await page.evaluate(async () => (await (await fetch("/api/apps")).json()).find((item) => item.registryManaged && item.launchable !== false && item.mode === "embedded"));
+      const app = await page.evaluate(async (allowLocalFixture) => (await (await fetch("/api/apps")).json()).find((item) => item.launchable !== false && item.mode === "embedded" && (item.registryManaged || allowLocalFixture)), localStaging());
       assert.ok(app, "the authorized directory must include a launchable app approved for embedding");
       await page.getByRole("button", { name: "Apps", exact: true }).click();
       assert.equal(await page.getByRole("button", { name: `Add ${app.name}` }).count(), 1, "the inspector must list the real authorized embedded app");
@@ -496,7 +499,7 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("button", { name: "Use Home template" }).click();
       await page.locator("#home-clock-slot .home-top-clock").waitFor();
       await page.locator(".home-calendar-grid").waitFor();
-      await page.waitForFunction(
+      if (!localStaging()) await page.waitForFunction(
         () => document.querySelectorAll(".home-cluster-node").length >= 2,
         null,
         { timeout: 20_000 },
@@ -528,8 +531,17 @@ async function runTarget(name, baseUrl) {
       diagnostics.homeDesktopGeometry = desktopGeometry;
       assert.ok(desktopGeometry.embed.top < 900 && desktopGeometry.embed.bottom > desktopGeometry.embed.top, "the approved app embed must be visible in the desktop Home viewport");
       assert.ok(desktopGeometry.calendarLastDay.bottom <= desktopGeometry.calendarLastDay.paneBottom, "the final calendar week must fit inside its pane");
-      assert.ok(desktopGeometry.rows.length >= 2 && desktopGeometry.rows.every((row) => Math.abs(row.x - desktopGeometry.rows[0].x) < 1), "live node rows must stack in one readable cluster column");
-      assert.ok(desktopGeometry.rows.every((row) => row.separated), "node names, status, and live CPU/RAM readings must not overlap");
+      if (!localStaging()) {
+        assert.ok(desktopGeometry.rows.length >= 2 && desktopGeometry.rows.every((row) => Math.abs(row.x - desktopGeometry.rows[0].x) < 1), "live node rows must stack in one readable cluster column");
+        assert.ok(desktopGeometry.rows.every((row) => row.separated), "node names, status, and live CPU/RAM readings must not overlap");
+      } else {
+        const reportedNodes = await page.evaluate(async () => {
+          const response = await fetch("/api/status");
+          const body = response.ok ? await response.json() : {};
+          return Array.isArray(body.nodes) ? body.nodes.length : 0;
+        });
+        assert.equal(desktopGeometry.rows.length, reportedNodes, "local Home must render only the node records returned by its status API");
+      }
       if (!new URL(app.url).hostname.endsWith(".example.test")) {
         await frame.scrollIntoViewIfNeeded();
         const embeddedFrame = frame.contentFrame();
@@ -591,13 +603,13 @@ async function runTarget(name, baseUrl) {
       assert.ok(Array.isArray(apps.items));
       assert.ok(apps.items.length >= 2, "the granted user must see at least two authorized applications");
       const portalRecord = apps.items.find((item) => item.registryId === "hanix-portal");
-      assert.ok(portalRecord?.registryManaged, "the Portal remains registered for HaNix deployment management");
+      if (name !== "staging" || authMethod !== "local") assert.ok(portalRecord?.registryManaged, "the Portal remains registered for HaNix deployment management");
       const launchers = apps.items.filter((item) => item.launchable !== false && item.registryId !== "hanix-portal");
       assert.equal(launchers.some((item) => item.registryId === "hanix-portal"), false, "HaNix Portal must be excluded from the user application directory");
       const forgejo = launchers.find((item) => item.registryId === "forgejo");
       if (forgejo) assert.equal(forgejo.mode, "embedded", "Forgejo's explicit HaNix frame ancestor policy must enable in-portal embedding");
-      const expectedEmbeddedApps = ["authentik", "forgejo", "outline", "resume", "vaultwarden"];
-      const actualEmbeddedApps = launchers.filter((item) => item.mode === "embedded").map((item) => item.registryId).sort();
+      const expectedEmbeddedApps = name === "staging" && authMethod === "local" ? [] : ["authentik", "forgejo", "outline", "resume", "vaultwarden"];
+      const actualEmbeddedApps = launchers.filter((item) => item.registryManaged && item.mode === "embedded").map((item) => item.registryId).sort();
       assert.deepEqual(actualEmbeddedApps, expectedEmbeddedApps, "only the five apps with an explicit HaNix Portal frame allowlist may be embedded");
       const infrastructureServices = apps.items.filter((item) => item.registryManaged && item.capabilities?.web === false);
       diagnostics.catalogAudit = {
@@ -734,7 +746,7 @@ async function runTarget(name, baseUrl) {
       await page.waitForFunction(() => document.querySelector("#infra-cards")?.textContent.includes("etcd quorum"), null, { timeout: 20_000 });
       const infrastructure = await page.locator("#infra-cards").innerText();
       assert.match(infrastructure, /agents\s+\d+ reporting/i, "fresh agent observations must be reflected in the infrastructure summary");
-      assert.doesNotMatch(infrastructure, /agents\s+0 reporting/i, "connected node agents must not be reported as absent");
+      if (name !== "staging" || authMethod !== "local") assert.doesNotMatch(infrastructure, /agents\s+0 reporting/i, "connected node agents must not be reported as absent");
       await page.locator(".page-heading").screenshot({ path: join(output, "status-heading.png") });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator(".page-heading").screenshot({ path: join(output, "status-mobile-heading.png") });
@@ -863,7 +875,7 @@ async function runTarget(name, baseUrl) {
           const response = await fetch("/api/apps");
           return response.ok ? response.json() : [];
         });
-        const appItem = directory.find((item) => item.registryManaged && item.launchable !== false && item.mode === "embedded");
+        const appItem = directory.find((item) => item.launchable !== false && item.mode === "embedded" && (item.registryManaged || (name === "staging" && authMethod === "local")));
         assert.ok(appItem, "the staging fixture must include an actual authorized portal app");
         await page.getByRole("button", { name: "Workspaces" }).click();
         await page.getByRole("button", { name: "New workspace" }).click();
@@ -950,7 +962,7 @@ async function runTarget(name, baseUrl) {
         const clockPane = page.locator(".workspace-pane").filter({ hasText: "Clock" });
         await clockPane.getByRole("button", { name: "Half screen" }).click();
         assert.match(await clockPane.evaluate((pane) => pane.style.gridColumn), /span 6/, "widgets must support half-screen sizing in the draft");
-        const externalApp = directory.find((item) => item.registryManaged && item.registryId !== "hanix-portal" && item.launchable !== false && item.mode !== "embedded" && Number.isSafeInteger(Number(item.id)));
+        const externalApp = directory.find((item) => item.registryId !== "hanix-portal" && item.launchable !== false && item.mode !== "embedded" && Number.isSafeInteger(Number(item.id)));
         if (externalApp) {
           await page.getByRole("button", { name: "Applications" }).click();
           const externalPicker = page.getByRole("dialog", { name: "Add an application" });

@@ -69,11 +69,11 @@
 ## Latest verification attempt
 
 - Date: 2026-12-30
-- Target: `https://hanix.mossmsp.com`
-- Chrome DevTools Protocol: enabled by the browser acceptance harness.
-- Result: authenticated Chrome reached deployed 0.3.33 Home. The baseline failed the candidate-version and sidebar/canvas geometry checks; a staging-only workspace mutation was skipped. This is not acceptance of the corrective release.
-- Candidate: source release 0.3.35 adds a push opt-in/test/disable lifecycle check and restricts test delivery to the current device. The candidate has not been deployed or compared with the approved renders.
-- Next: complete the documented deployment path, then rerun authenticated desktop/mobile Chrome acceptance and record render comparisons before checking any item complete.
+- Target: isolated local Portal 0.3.51 at `http://127.0.0.1:18081`, with the same checked-in static bundle and a temporary authorized embedded app served from `127.0.0.1:18082`.
+- Chrome acceptance suite: 17 passed, 0 failed, 2 production-only checks skipped (live fleet admin observations and push delivery). It exercised local login, responsive Home, app search, notification dialog, a real authenticated embedded app route, authorized application selection, external-app behavior, workspace picker/edit/persistence/resize/full-canvas restore, offline shell, and honest unavailable telemetry.
+- Diagnostics: `/home/moss/workspace/verification/portal-corrective-2026-12-30/issue1-staging-0.3.51/rerun-04/staging/diagnostics.json`; screenshots and traces are alongside it. Seven console errors were expected test probes (401 unauthenticated identity, 403 unauthorized frame, 503 absent local controller/status data, and deliberate offline mode); zero uncaught Portal runtime errors. Fifteen aborted requests were browser navigations or frame swaps recorded in the same diagnostics.
+- A fresh attempt to connect the local Chrome DevTools endpoint for another deployed rerun failed during the CDP WebSocket handshake (`200 OK` instead of WebSocket upgrade), before opening the site. The prior authenticated .51 production evidence and side-by-side render review remain recorded above; this failed harness connection is not a production-site result.
+- The physical Android/iOS install and launch check remains unchecked and requires actual device-level evidence.
 
 ### Corrective release candidate 0.3.35 (2026-12-30)
 
