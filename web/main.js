@@ -199,6 +199,7 @@ function startShell(user) {
     parkWorkspaceFrames();
     view.hidden = false;
     apps.hidden = true;
+    view.classList.toggle("workspace-canvas-page", name === "workspaces" && Boolean(selectedWorkspace));
     view.innerHTML =
         name === "status"
         ? `<div class="page-heading"><p class="eyebrow">OPERATIONS</p><h1>Cluster status</h1><p id="status-live-state" class="muted">Connecting to live telemetry…</p></div><div class="card"><p class="eyebrow">NODES</p><div id="status-cards" class="status-grid" aria-live="polite">Loading…</div></div><div class="card"><p class="eyebrow">INFRASTRUCTURE</p><div id="infra-cards" class="status-grid" aria-live="polite">Loading…</div></div><div class="card"><p class="eyebrow">APPLICATIONS</p><div id="app-status-cards" class="status-grid" aria-live="polite">Loading…</div></div><div id="snapshot" hidden aria-live="polite"></div>`
@@ -1032,6 +1033,11 @@ function startShell(user) {
   };
   document.querySelectorAll("nav button[data-view]").forEach((button) =>
     button.addEventListener("click", () => {
+      if (button.dataset.view === "workspaces") {
+        selectedWorkspace = null;
+        workspaceEditing = false;
+        workspaceDraft = null;
+      }
       document
         .querySelectorAll("nav button[data-view]")
         .forEach((item) => item.classList.toggle("active", item === button));
@@ -1282,6 +1288,7 @@ function startShell(user) {
       workspaceFrames.delete(key);
     }
     if (selectedWorkspace) selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === String(selectedWorkspace.id)) ?? null;
+    document.querySelector("#view")?.classList.toggle("workspace-canvas-page", Boolean(selectedWorkspace));
     renderWorkspaceNavigation();
     const cards = document.querySelector("#home-workspaces");
     if (cards) {
@@ -1370,7 +1377,6 @@ function startShell(user) {
   function renderWorkspaceEditor(controls, editor) {
     parkWorkspaceFrames();
     controls.replaceChildren(); editor.replaceChildren();
-    if (!selectedWorkspace && workspaceState.workspaces.length) selectedWorkspace = workspaceState.workspaces[0];
     const selector = document.createElement("select"); selector.setAttribute("aria-label", "Selected workspace");
     workspaceState.workspaces.forEach((workspace) => selector.add(new Option(workspace.name, workspace.id, false, selectedWorkspace?.id === workspace.id)));
     selector.addEventListener("change", () => { selectedWorkspace = workspaceState.workspaces.find((workspace) => String(workspace.id) === selector.value); renderWorkspace("workspaces"); });
@@ -1387,7 +1393,9 @@ function startShell(user) {
     }
     const create = document.createElement("button"); create.type = "button"; create.textContent = "New workspace"; create.dataset.workspaceAction = "new"; controls.append(create);
     const folder = document.createElement("button"); folder.type = "button"; folder.textContent = "New folder"; folder.dataset.workspaceAction = "folder"; controls.append(folder);
-    if (!selectedWorkspace) { editor.innerHTML = '<div class="card"><p class="muted">Create a workspace to get started.</p></div>'; return; }
+    if (!selectedWorkspace) { editor.innerHTML = workspaceState.workspaces.length
+      ? '<div class="card"><p class="muted">Choose a workspace from the sidebar or selected workspace menu.</p><div class="workspace-cards"></div></div>'
+      : '<div class="card"><p class="muted">Create a workspace to get started.</p></div>'; return; }
     if (workspaceState.groups.length) {
       const folders = document.createElement("section"); folders.className = "folder-management";
       const heading = document.createElement("h2"); heading.textContent = "Folders"; folders.append(heading);
@@ -1484,8 +1492,13 @@ function startShell(user) {
     if (!target || !selectedWorkspace) return;
     const directory = applicationDirectory.length ? applicationDirectory : (await request("/api/apps")).body.filter((item) => item.launchable !== false && !isPortalCatalogEntry(item));
     applicationDirectory = directory;
-    target.innerHTML = `<div class="workspace-edit-layout${workspaceEditing ? " editing" : ""}"><section class="workspace-main"><div class="workspace-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="workspace-title"></h2></div><div class="workspace-actions"><button id="workspace-edit-toggle" type="button" aria-pressed="${workspaceEditing}">${workspaceEditing ? "Cancel edits" : "Edit workspace"}</button><button id="workspace-save-layout" type="button" ${workspaceEditing ? "" : "hidden"}>Save layout</button></div></div><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p></section><aside id="workspace-inspector" class="workspace-inspector" aria-label="Workspace editor" ${workspaceEditing ? "" : "hidden"}><div class="workspace-inspector-heading"><h2>Add element</h2><p>Browse authorized apps and supported widgets for this workspace.</p></div><div class="workspace-inspector-tabs" role="tablist" aria-label="Workspace editor sections"><button type="button" role="tab" aria-selected="true" aria-controls="workspace-inspector-elements" data-workspace-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" aria-controls="workspace-inspector-layout" data-workspace-tab="layout">Layout</button></div><label class="workspace-inspector-search">Search elements<input id="workspace-inspector-search" type="search" placeholder="Search apps and widgets…" autocomplete="off"></label><section id="workspace-inspector-elements" class="workspace-inspector-panel"><button id="add-app-pane" class="workspace-library-card" type="button"><strong>Applications</strong><span>Add an authorized HaNix application</span></button><button id="add-widget-pane" class="workspace-library-card" type="button"><strong>Widgets</strong><span>Add a supported workspace widget</span></button></section><section id="workspace-inspector-layout" class="workspace-inspector-panel" hidden><p class="muted">Workspace settings</p><button id="rename-workspace" type="button">Rename workspace</button><button id="delete-workspace" class="danger" type="button">Delete workspace</button></section></aside></div><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog>`;
+    target.innerHTML = `<div class="workspace-edit-layout${workspaceEditing ? " editing" : ""}"><section class="workspace-main"><div class="workspace-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="workspace-title"></h2></div><div class="workspace-actions"><button id="workspace-directory" type="button">All workspaces</button><button id="workspace-edit-toggle" type="button" aria-pressed="${workspaceEditing}">${workspaceEditing ? "Cancel edits" : "Edit workspace"}</button><button id="workspace-save-layout" type="button" ${workspaceEditing ? "" : "hidden"}>Save layout</button></div></div><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p></section><aside id="workspace-inspector" class="workspace-inspector" aria-label="Workspace editor" ${workspaceEditing ? "" : "hidden"}><div class="workspace-inspector-heading"><h2>Add element</h2><p>Browse authorized apps and supported widgets for this workspace.</p></div><div class="workspace-inspector-tabs" role="tablist" aria-label="Workspace editor sections"><button type="button" role="tab" aria-selected="true" aria-controls="workspace-inspector-elements" data-workspace-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" aria-controls="workspace-inspector-layout" data-workspace-tab="layout">Layout</button></div><label class="workspace-inspector-search">Search elements<input id="workspace-inspector-search" type="search" placeholder="Search apps and widgets…" autocomplete="off"></label><section id="workspace-inspector-elements" class="workspace-inspector-panel"><button id="add-app-pane" class="workspace-library-card" type="button"><strong>Applications</strong><span>Add an authorized HaNix application</span></button><button id="add-widget-pane" class="workspace-library-card" type="button"><strong>Widgets</strong><span>Add a supported workspace widget</span></button></section><section id="workspace-inspector-layout" class="workspace-inspector-panel" hidden><p class="muted">Workspace settings</p><button id="rename-workspace" type="button">Rename workspace</button><button id="delete-workspace" class="danger" type="button">Delete workspace</button></section></aside></div><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog>`;
     const title = target.querySelector("#workspace-title"); title.textContent = selectedWorkspace.name;
+    target.querySelector("#workspace-directory").addEventListener("click", () => {
+      selectedWorkspace = null; workspaceEditing = false; workspaceDraft = null;
+      document.querySelector("#view")?.classList.remove("workspace-canvas-page");
+      render("workspaces");
+    });
     target.querySelector("#workspace-edit-toggle").addEventListener("click", () => {
       if (workspaceEditing) { workspaceDraft = null; workspaceEditing = false; }
       else { workspaceDraft = structuredClone(selectedWorkspace); workspaceEditing = true; }

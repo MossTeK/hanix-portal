@@ -627,16 +627,18 @@ async function runTarget(name, baseUrl) {
         await page.locator("#home-app-list button").filter({ hasText: item.name }).click();
         const appFrame = page.locator(`#apps iframe[data-app-id="${item.id}"]`);
         await appFrame.waitFor({ state: "visible", timeout: 20_000 });
-        const appContent = appFrame.contentFrame().locator("body *:visible").first();
-        await appContent.waitFor({ state: "visible", timeout: 20_000 });
+        const frameHandle = await appFrame.elementHandle();
+        const contentFrame = await frameHandle?.contentFrame();
+        assert.ok(contentFrame, `${item.registryId} must expose a live embedded frame`);
         await page.locator("#apps .frame-toolbar:not([hidden]) .frame-status").getByText("Loaded", { exact: true }).waitFor({ timeout: 20_000 });
+        await contentFrame.locator("body *:visible").first().waitFor({ state: "visible", timeout: 20_000 });
         await page.waitForTimeout(3_000);
-        const frameDetails = await appContent.evaluate((element) => {
-          const bounds = element.getBoundingClientRect();
+        const frameDetails = await contentFrame.evaluate(() => {
+          const bounds = document.body.getBoundingClientRect();
           return {
             url: `${location.origin}${location.pathname}`,
             title: document.title,
-            visibleElement: element.tagName.toLowerCase(),
+            visibleElement: "body",
             width: Math.round(bounds.width),
             height: Math.round(bounds.height),
             visibleText: (() => {
@@ -934,7 +936,7 @@ async function runTarget(name, baseUrl) {
         await page.locator("#workspace-inspector-search").fill("Applications");
         assert.equal(await page.getByRole("button", { name: "Add widget" }).isVisible(), false, "inspector search must filter element categories");
         await page.locator("#workspace-inspector-search").fill("");
-        await page.getByRole("button", { name: "Add widget" }).click();
+        await page.getByRole("button", { name: "Widgets" }).click();
         const widgets = page.getByRole("dialog", { name: "Add a widget" });
         await page.screenshot({ path: join(output, "workspace-widget-picker-1365x900.png") });
         await widgets.getByRole("button", { name: /clock/i }).click();
@@ -945,7 +947,7 @@ async function runTarget(name, baseUrl) {
         assert.match(await clockPane.evaluate((pane) => pane.style.gridColumn), /span 6/, "widgets must support half-screen sizing in the draft");
         const externalApp = directory.find((item) => item.registryManaged && item.registryId !== "hanix-portal" && item.launchable !== false && item.mode !== "embedded" && Number.isSafeInteger(Number(item.id)));
         if (externalApp) {
-          await page.getByRole("button", { name: "Add app" }).click();
+          await page.getByRole("button", { name: "Applications" }).click();
           const externalPicker = page.getByRole("dialog", { name: "Add an application" });
           await externalPicker.locator(".workspace-picker-item").filter({ has: page.getByText(externalApp.name, { exact: true }) }).click();
           await externalPicker.getByRole("button", { name: "Add to workspace" }).click();
@@ -960,6 +962,11 @@ async function runTarget(name, baseUrl) {
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
         await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.getByRole("heading", { name: temporaryWorkspace }).waitFor();
+        assert.equal(await page.getByRole("heading", { name: "Workspaces", exact: true }).count(), 0, "an opened workspace must use the full canvas instead of retaining directory chrome");
+        assert.equal(await page.getByRole("button", { name: "All workspaces" }).isVisible(), true, "the canvas must provide a clear route back to workspace management");
+        await page.getByRole("button", { name: "All workspaces" }).click();
+        await page.getByRole("heading", { name: "Workspaces", exact: true }).waitFor();
+        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.waitForFunction(async (name) => {
           const response = await fetch("/api/workspaces");
           const state = response.ok ? await response.json() : { workspaces: [] };
