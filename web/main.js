@@ -1509,7 +1509,7 @@ function startShell(user) {
     const elements = target.querySelector("#workspace-elements");
     const currentLayout = workspaceDraft?.layout ?? selectedWorkspace.layout;
     elements.replaceChildren(...currentLayout.map((element, index) => {
-      const pane = document.createElement("article"); pane.className = `workspace-pane${element.minimized ? " minimized" : ""}${element.maximized ? " maximized" : ""}`; pane.classList.toggle("editing", workspaceEditing);
+      const pane = document.createElement("article"); pane.className = `workspace-pane${element.type === "app" ? " app-pane" : ""}${element.minimized ? " minimized" : ""}${element.maximized ? " maximized" : ""}`; pane.classList.toggle("editing", workspaceEditing);
       pane.style.gridColumn = element.maximized ? "1 / -1" : `${element.x + 1} / span ${element.w}`;
       pane.style.gridRow = element.maximized ? "1 / span 4" : `${element.y + 1} / span ${element.h}`;
       const label = element.type === "app" ? directory.find((item) => Number(item.id) === element.appId)?.name ?? "App unavailable" : element.widgetType;
