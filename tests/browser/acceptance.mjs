@@ -1003,7 +1003,14 @@ async function runTarget(name, baseUrl) {
         assert.equal(await page.getByRole("button", { name: "New workspace", exact: true }).isEnabled(), true, "restoring a full-page app must return to the usable workspace controls");
         await page.getByRole("button", { name: /edit workspace/i }).click();
         assert.equal(await page.getByRole("button", { name: /cancel edits/i }).isVisible(), true, "workspace editing controls must remain clickable after restoring an embedded app");
-        assert.equal(await page.locator(".workspace-pane iframe").evaluate((frame) => getComputedStyle(frame).pointerEvents), "none", "workspace controls must take pointer priority while the canvas is being edited");
+        assert.equal(await page.locator(".workspace-pane .pane-content").evaluate((content) => getComputedStyle(content).pointerEvents), "none", "workspace controls must take pointer priority while the canvas is being edited");
+        const cancelHitTarget = await page.getByRole("button", { name: /cancel edits/i }).evaluate((button) => {
+          const rect = button.getBoundingClientRect();
+          const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          return { button: button.id, target: target?.tagName, targetId: target?.id, targetClass: typeof target?.className === "string" ? target.className : "" };
+        });
+        diagnostics.workspaceCancelHitTarget = cancelHitTarget;
+        await page.screenshot({ path: join(output, "workspace-edit-after-restore-1365x900.png") });
         await page.getByRole("button", { name: /cancel edits/i }).click();
         assert.equal(await page.locator(".workspace-pane iframe").evaluate((frame) => getComputedStyle(frame).pointerEvents), "auto", "embedded apps must return to interactive mode after cancelling workspace edits");
       });
