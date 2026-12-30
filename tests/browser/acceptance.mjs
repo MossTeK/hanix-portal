@@ -281,6 +281,9 @@ async function runTarget(name, baseUrl) {
       assert.equal(result.pwa.display, "standalone");
       assert.ok(result.pwaIconStatuses.length >= 4 && result.pwaIconStatuses.every((status) => status === 200), "PWA standard and maskable icons must all load");
       assert.ok(result.serviceWorkerSupport && result.serviceWorkers.some((worker) => worker.active === "activated"), "the Portal must register an active shell service worker");
+      const shellHtml = await readFile(new URL("../../web/index.html", import.meta.url), "utf8");
+      assert.match(shellHtml, /updateViaCache:\"none\"/, "service-worker updates must bypass a stale browser script cache");
+      assert.match(shellHtml, /registration\.update\(\)/, "each shell load must request a worker update instead of leaving the PWA pinned to an old shell");
       assert.ok(result.apps.length > 0, "the authorized application API must return real records");
       assert.ok(result.appIcons.every((image) => image.loaded), "rendered authorized app icons must load from local assets");
       assert.equal(result.unlabeledButtons, 0, "icon-only controls must have accessible names");
@@ -766,7 +769,16 @@ async function runTarget(name, baseUrl) {
         assert.ok(mobileFull.left >= 0 && mobileFull.right <= 390 && mobileFull.bottom >= 843, "full-screen pane must stay inside the usable mobile viewport");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "maximized mobile workspace must not overflow horizontally");
         await page.screenshot({ path: join(output, "workspace-fill-page-mobile-390x844.png") });
-        await page.getByRole("button", { name: "Restore pane" }).click();
+        await page.setViewportSize({ width: 1365, height: 900 });
+        await page.getByRole("button", { name: "Save layout" }).click();
+        const normalRestore = page.getByRole("button", { name: "Restore pane" });
+        await normalRestore.waitFor();
+        assert.equal(await page.getByRole("button", { name: /edit workspace/i }).count(), 0, "a saved full-page app must retain a visible restore control outside edit mode");
+        await normalRestore.click();
+        await page.locator(".workspace-pane.maximized").waitFor({ state: "detached" });
+        await page.getByRole("button", { name: /edit workspace/i }).waitFor();
+        assert.equal(await page.getByRole("button", { name: "New workspace", exact: true }).isEnabled(), true, "restoring a full-page app must return to the usable workspace controls");
+        await page.getByRole("button", { name: /edit workspace/i }).click();
         await page.getByRole("button", { name: /cancel edits/i }).click();
       });
     } else {
