@@ -474,6 +474,8 @@ async function runTarget(name, baseUrl) {
       assert.ok(Array.isArray(apps.items));
       assert.ok(apps.items.length >= 2, "the granted user must see at least two authorized applications");
       const launchers = apps.items.filter((item) => item.launchable !== false);
+      const forgejo = launchers.find((item) => item.registryId === "forgejo");
+      if (forgejo) assert.equal(forgejo.mode, "embedded", "Forgejo's explicit HaNix frame ancestor policy must enable in-portal embedding");
       const infrastructureServices = apps.items.filter((item) => item.registryManaged && item.capabilities?.web === false);
       diagnostics.catalogAudit = {
         records: apps.items.map(({ registryId, name, title, icon, lightIcon, launchable, url, mode, capabilities }) => ({ registryId, name, title, icon, lightIcon, launchable, url, mode, web: capabilities?.web })),
@@ -779,10 +781,10 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: "Fill page" }).click();
         const maximized = page.locator(".workspace-pane.maximized");
         await maximized.waitFor();
-        const full = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, top: element.getBoundingClientRect().top, right: element.getBoundingClientRect().right, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }));
+        const full = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, top: element.getBoundingClientRect().top, right: element.getBoundingClientRect().right, bottom: element.getBoundingClientRect().bottom, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }));
         const viewportHeight = await page.evaluate(() => window.innerHeight);
         const viewportWidth = await page.evaluate(() => window.innerWidth);
-        assert.ok(full.left <= 260 && full.top === 0 && full.right >= viewportWidth - 1 && full.height >= viewportHeight - 1, "Fill page must cover the entire app area beside the persistent sidebar");
+        assert.ok(full.left === 0 && full.top === 0 && full.right >= viewportWidth - 1 && full.bottom >= viewportHeight - 1, "Fill page must cover the full viewport, including the sidebar area");
         await page.screenshot({ path: join(output, "workspace-fill-page-1365x900.png") });
         await page.setViewportSize({ width: 390, height: 844 });
         const mobileFull = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, bottom: element.getBoundingClientRect().bottom }));
