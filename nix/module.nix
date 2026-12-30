@@ -19,6 +19,7 @@ in {
     oidcIssuer = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "HTTPS OIDC issuer used for Authentik sign-in."; };
     oidcClientId = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     oidcRedirectUri = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    vapidCredentialFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; description = "SOPS-managed JSON VAPID signing credential loaded into the service credential directory."; };
     publicOrigin = lib.mkOption { type = lib.types.nullOr lib.types.str; default = "https://hanix.mossmsp.com"; description = "Trusted public origin used for reverse-proxy request validation."; };
     bootstrap = lib.mkOption { type = lib.types.bool; default = false; description = "Create the initial portal administrator from a protected password credential."; };
     bootstrapPasswordFile = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; description = "Protected password file used only when creating the initial portal administrator."; };
@@ -59,7 +60,8 @@ in {
         ReadOnlyPaths = [ (builtins.dirOf settings.legacyDatabasePath) ];
         LoadCredential = lib.optionals (settings.oidcSecretFile != null) [ "hanix-oidc:${settings.oidcSecretFile}" ]
           ++ lib.optionals (settings.bootstrapPasswordFile != null) [ "hanix-bootstrap-password:${settings.bootstrapPasswordFile}" ]
-          ++ lib.optionals (settings.databasePasswordFile != null) [ "hanix-portal-db-password:${settings.databasePasswordFile}" ];
+          ++ lib.optionals (settings.databasePasswordFile != null) [ "hanix-portal-db-password:${settings.databasePasswordFile}" ]
+          ++ lib.optionals (settings.vapidCredentialFile != null) [ "hanix-portal-vapid:${settings.vapidCredentialFile}" ];
       };
     };
     assertions = [

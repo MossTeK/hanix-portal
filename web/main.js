@@ -1,6 +1,12 @@
 const app = document.querySelector("#app");
 const request = async (url, options) => {
-  const response = await fetch(url, options);
+  if (options?.method && options.method.toUpperCase() !== "GET" && !navigator.onLine) {
+    return { response: new Response(JSON.stringify({ error: "Offline; reconnect before saving changes." }), { status: 503, headers: { "content-type": "application/json" } }), body: { error: "Offline; reconnect before saving changes." } };
+  }
+  let response;
+  try { response = await fetch(url, options); } catch {
+    return { response: new Response(JSON.stringify({ error: "Portal is unavailable; reconnect before retrying." }), { status: 503, headers: { "content-type": "application/json" } }), body: { error: "Portal is unavailable; reconnect before retrying." } };
+  }
   let body = {};
   try {
     body = await response.json();
@@ -76,6 +82,18 @@ function formatBytes(value) {
 function startShell(user) {
   const uiIcon = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="/assets/ui/sprite.svg#${name}"></use></svg>`;
   app.innerHTML = `<aside class="sidebar"><div class="brand"><img class="brand-mark" src="/assets/brand/mark.svg" alt=""><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${uiIcon("panel-left-close")}</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">${uiIcon("house")}<span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">${uiIcon("chevron-down")}</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><button data-view="workspaces" title="Workspaces">${uiIcon("layers")}<span>Workspaces</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">${uiIcon("activity")}<span>Cluster status</span></button>${user.role === "administrator" ? `<button data-view="admin" title="Administration">${uiIcon("settings")}<span>Administration</span></button>` : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">${uiIcon("circle-user-round")}<span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">${uiIcon("log-out")}<span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
+  const networkStatus = document.createElement("div");
+  networkStatus.className = "network-status";
+  networkStatus.setAttribute("role", "status");
+  networkStatus.hidden = true;
+  app.prepend(networkStatus);
+  const updateNetworkStatus = () => {
+    networkStatus.hidden = navigator.onLine;
+    networkStatus.textContent = navigator.onLine ? "" : "Offline. Live telemetry is unavailable and changes will not be saved until you reconnect.";
+  };
+  window.addEventListener("online", updateNetworkStatus);
+  window.addEventListener("offline", updateNetworkStatus);
+  updateNetworkStatus();
   const view = document.querySelector("#view");
   const apps = document.querySelector("#apps");
   const frameParking = document.querySelector("#frame-parking");
@@ -89,6 +107,7 @@ function startShell(user) {
   let preferences = {};
   let applicationDirectory = [];
   let registryIconAssets = new Map();
+  const isPortalCatalogEntry = (item) => item?.registryManaged && item.registryId === "hanix-portal";
   let preferencesLoaded = false;
   let applicationDirectoryLoaded = false;
   let homeDesktopLoaded = false;
@@ -99,6 +118,73 @@ function startShell(user) {
   let draggedHomeIndex = -1;
   let homeInspectorCategory = "all";
   const collapsedFolders = new Set();
+  const pushStatus = () => view.querySelector("[data-push-status]");
+  const setPushStatus = (message) => { if (pushStatus()) pushStatus().textContent = message; };
+  let pushConfiguration = null;
+  const pushBytes = (value) => {
+    const bytes = value.replaceAll("-", "+").replaceAll("_", "/");
+    return Uint8Array.from(atob(bytes.padEnd(Math.ceil(bytes.length / 4) * 4, "=")), (character) => character.charCodeAt(0));
+  };
+  const refreshPushSettings = async () => {
+    const enable = view.querySelector("[data-push-enable]");
+    const test = view.querySelector("[data-push-test]");
+    const disable = view.querySelector("[data-push-disable]");
+    if (!enable || !test || !disable) return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setPushStatus("This browser does not support push; service notices remain available in the Home widget.");
+      enable.hidden = test.hidden = disable.hidden = true;
+      return;
+    }
+    const configResult = await request("/api/push/config");
+    if (!configResult.response.ok || !configResult.body.enabled) {
+      setPushStatus("Push delivery is not configured. Service notices remain available in the Home widget.");
+      enable.hidden = test.hidden = disable.hidden = true;
+      return;
+    }
+    pushConfiguration = configResult.body;
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    const storedResult = await request("/api/push/subscription");
+    const enabled = Boolean(subscription && storedResult.response.ok && storedResult.body.count > 0);
+    enable.hidden = enabled || Notification.permission === "denied";
+    test.hidden = disable.hidden = !enabled;
+    setPushStatus(enabled
+      ? "Push notifications are enabled on this device."
+      : Notification.permission === "denied"
+        ? "Notifications are blocked in browser settings. You can keep using the in-app service notices."
+        : storedResult.body.count > 0
+          ? "Push is enabled on another device; enable it here to register this device."
+          : "Push is off. Enable it to receive generic notices when authorized app health changes.");
+  };
+  const enablePush = async () => {
+    if (!navigator.onLine) { setPushStatus("Reconnect before enabling push notifications."); return; }
+    try {
+      const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+      if (permission !== "granted") { await refreshPushSettings(); return; }
+      const configResult = await request("/api/push/config");
+      if (!configResult.response.ok || !configResult.body.enabled || !configResult.body.publicKey) throw new Error("Push delivery is not configured.");
+      pushConfiguration = configResult.body;
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription() ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushBytes(pushConfiguration.publicKey) });
+      const saved = await request("/api/push/subscription", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: subscription.endpoint }) });
+      if (!saved.response.ok) { await subscription.unsubscribe(); throw new Error(saved.body.error || "The notification subscription could not be saved."); }
+      setPushStatus("Push notifications are enabled on this device.");
+      await refreshPushSettings();
+    } catch (error) { setPushStatus(error.message || "Push notifications could not be enabled."); }
+  };
+  const disablePush = async () => {
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        const removed = await request("/api/push/subscription", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: subscription.endpoint }) });
+        if (!removed.response.ok) throw new Error(removed.body.error || "The notification subscription could not be removed.");
+        await subscription.unsubscribe();
+      }
+      setPushStatus("Push notifications are disabled on this device.");
+      await refreshPushSettings();
+    } catch (error) { setPushStatus(error.message || "Push notifications could not be disabled."); }
+  };
   const parkWorkspaceFrames = () => {
     document.querySelectorAll("#workspace-editor iframe[data-workspace-frame], #home-desktop-elements iframe[data-workspace-frame]").forEach((frame) => frameParking.append(frame));
   };
@@ -122,7 +208,7 @@ function startShell(user) {
             ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
               ? `<div class="page-heading"><p class="eyebrow">PERSONAL DESKTOP</p><h1>Workspaces</h1><p class="muted">Arrange apps and tools into saved workspaces.</p></div><div id="workspace-controls" class="workspace-controls"></div><div id="workspace-editor"></div>`
-              : `<div class="page-heading home-heading"><div><h1>Home</h1></div><div class="home-actions"><div class="home-header-tools"><button type="button" data-home-search-toggle aria-label="Search applications" title="Search applications">${uiIcon("search")}</button><input type="search" data-home-search placeholder="Search applications" aria-label="Search applications" hidden><button type="button" data-home-notifications aria-label="Jump to service notifications" title="Service notifications">${uiIcon("bell")}</button></div><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><div class="home-dashboard-top"><div id="home-clock-slot" class="home-clock-slot" aria-label="Local time and date"></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add to Home</h2><p>Browse applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Apply a recommended live dashboard or clear the draft layout.</p><button type="button" data-home-template>Use Home template</button><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
+      : `<div class="page-heading home-heading"><div><h1>Home</h1></div><div class="home-actions"><div class="home-header-tools"><button type="button" data-home-search-toggle aria-label="Search applications" title="Search applications">${uiIcon("search")}</button><input type="search" data-home-search placeholder="Search applications" aria-label="Search applications" hidden><button type="button" data-home-notifications aria-label="Notification settings" title="Notification settings">${uiIcon("bell")}</button></div><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><div class="home-dashboard-top"><div id="home-clock-slot" class="home-clock-slot" aria-label="Local time and date"></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add to Home</h2><p>Browse applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Apply a recommended live dashboard or clear the draft layout.</p><button type="button" data-home-template>Use Home template</button><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="notification-settings" class="home-element-picker" aria-labelledby="notification-settings-title"><h2 id="notification-settings-title">Notifications</h2><p class="muted">Service health stays available in the Home widget. Push notices contain no app names or account data.</p><p data-push-status role="status">Checking notification support…</p><div class="home-picker-actions"><button type="button" data-push-enable hidden>Enable push</button><button type="button" data-push-test hidden>Send test notification</button><button type="button" data-push-disable hidden>Disable this device</button><button type="button" data-push-close>Close</button></div></dialog><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
     if (name === "home") {
       homeEditing = false;
       const actions = view.querySelector(".home-actions");
@@ -489,7 +575,7 @@ function startShell(user) {
   async function loadApps() {
     const result = await request("/api/apps");
     if (!result.response.ok) return;
-    const directory = result.body.filter((item) => item.launchable !== false);
+    const directory = result.body.filter((item) => item.launchable !== false && !isPortalCatalogEntry(item));
     if (!registryIconAssets.size) {
       try {
         const assets = await fetch("/assets/manifest.json", { cache: "no-store" }).then((response) => response.ok ? response.json() : null);
@@ -966,7 +1052,15 @@ function startShell(user) {
     .querySelector("#profile")
     .addEventListener("click", () => render("profile"));
   document.querySelector("#logout").addEventListener("click", async () => {
-    await fetch("/api/logout", { method: "POST" });
+    try {
+      const registration = await navigator.serviceWorker?.getRegistration();
+      const subscription = await registration?.pushManager?.getSubscription();
+      if (subscription) {
+        await fetch("/api/push/subscription", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: subscription.endpoint }) });
+        await subscription.unsubscribe();
+      }
+      await fetch("/api/logout", { method: "POST" });
+    } catch {}
     renderLogin();
   });
   document.querySelector("#home-apps-toggle").addEventListener("click", (event) => {
@@ -999,9 +1093,17 @@ function startShell(user) {
       return;
     }
     if (event.target.closest("[data-home-notifications]")) {
-      const notifications = [...view.querySelectorAll(".home-desktop-pane")].find((pane) => pane.querySelector("strong")?.textContent === "Service notifications");
-      if (notifications) { notifications.tabIndex = -1; notifications.scrollIntoView({ behavior: "smooth", block: "center" }); }
-      notifications?.focus({ preventScroll: true });
+      const dialog = view.querySelector("#notification-settings");
+      if (!dialog.open) dialog.showModal();
+      await refreshPushSettings();
+      return;
+    }
+    if (event.target.closest("[data-push-enable]")) { await enablePush(); return; }
+    if (event.target.closest("[data-push-disable]")) { await disablePush(); return; }
+    if (event.target.closest("[data-push-close]")) { view.querySelector("#notification-settings")?.close(); return; }
+    if (event.target.closest("[data-push-test]")) {
+      const result = await request("/api/push/test", { method: "POST" });
+      setPushStatus(result.response.ok ? "A test notification was sent to this device." : result.body.error || "The test notification could not be sent.");
       return;
     }
     const editHome = event.target.closest("[data-home-edit]");
@@ -1377,7 +1479,7 @@ function startShell(user) {
   async function renderWorkspace(viewName) {
     const target = document.querySelector("#workspace-editor");
     if (!target || !selectedWorkspace) return;
-    const directory = applicationDirectory.length ? applicationDirectory : (await request("/api/apps")).body;
+    const directory = applicationDirectory.length ? applicationDirectory : (await request("/api/apps")).body.filter((item) => item.launchable !== false && !isPortalCatalogEntry(item));
     applicationDirectory = directory;
     target.innerHTML = `<div class="workspace-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="workspace-title"></h2></div><div class="workspace-actions"><button id="workspace-edit-toggle" type="button" aria-pressed="${workspaceEditing}">${workspaceEditing ? "Cancel edits" : "Edit workspace"}</button><button id="workspace-save-layout" type="button" ${workspaceEditing ? "" : "hidden"}>Save layout</button><div class="workspace-edit-tools" ${workspaceEditing ? "" : "hidden"}><button id="rename-workspace">Rename</button><button id="add-app-pane">Add app</button><button id="add-widget-pane">Add widget</button><button id="delete-workspace" class="danger">Delete</button></div></div></div><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog>`;
     const title = target.querySelector("#workspace-title"); title.textContent = selectedWorkspace.name;
