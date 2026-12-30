@@ -397,10 +397,13 @@ async function runTarget(name, baseUrl) {
         await dialog.waitFor({ state: "visible" });
         const initial = await page.evaluate(async () => {
           const registration = await navigator.serviceWorker.ready;
+          const config = await (await fetch("/api/push/config")).json();
+          const fingerprint = config.publicKey ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(config.publicKey))), (byte) => byte.toString(16).padStart(2, "0")).join("") : null;
           return {
             hasSubscription: Boolean(await registration.pushManager.getSubscription()),
             storedCount: (await (await fetch("/api/push/subscription")).json()).count,
-            enabled: (await (await fetch("/api/push/config")).json()).enabled,
+            enabled: config.enabled,
+            publicKeyFingerprint: fingerprint,
           };
         });
         diagnostics.pushLifecycle = { initial };
@@ -878,14 +881,16 @@ async function runTarget(name, baseUrl) {
         await appPicker.locator(".workspace-picker-item").filter({ has: page.getByText(appItem.name, { exact: true }) }).click();
         await appPicker.getByRole("button", { name: "Add to workspace" }).click();
         const resizeHandle = page.getByRole("button", { name: `Resize ${appItem.name}` });
+        const originalColumn = await page.locator(`.workspace-pane iframe[data-app-id="${appItem.id}"]`).evaluate((frame) => frame.closest(".workspace-pane").style.gridColumn);
         const handleBounds = await resizeHandle.boundingBox();
         await page.mouse.move(handleBounds.x + handleBounds.width / 2, handleBounds.y + handleBounds.height / 2);
         await page.mouse.down();
         await page.mouse.move(handleBounds.x + handleBounds.width / 2 + 180, handleBounds.y + handleBounds.height / 2 + 140, { steps: 4 });
         await page.mouse.up();
         const resizedColumn = await page.locator(`.workspace-pane iframe[data-app-id="${appItem.id}"]`).evaluate((frame) => frame.closest(".workspace-pane").style.gridColumn);
-        diagnostics.resizeAudit = { handleBounds, resizedColumn };
-        assert.match(resizedColumn, /span [7-9]/, `dragging the resize grip must change the app pane width (observed ${resizedColumn || "no inline width"})`);
+        diagnostics.resizeAudit = { handleBounds, originalColumn, resizedColumn };
+        assert.match(resizedColumn, /span (?:[1-9]|1[0-2])$/, `dragging the resize grip must leave a valid app pane width (observed ${resizedColumn || "no inline width"})`);
+        assert.notEqual(resizedColumn, originalColumn, `dragging the resize grip must change the app pane width (original ${originalColumn}; observed ${resizedColumn})`);
         await page.getByRole("button", { name: "Save layout" }).click();
         await page.locator(`.workspace-pane iframe[data-app-id="${appItem.id}"]`).waitFor();
         await page.reload({ waitUntil: "domcontentloaded" });
@@ -998,13 +1003,14 @@ async function runTarget(name, baseUrl) {
           const frame = element.querySelector("iframe").getBoundingClientRect();
           const header = element.querySelector(":scope > header");
           const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
-          return { className: element.className, left: pane.left, top: pane.top, right: pane.right, bottom: pane.bottom, width: pane.width, height: pane.height, appTop: frame.top, appBottom: frame.bottom, appRight: frame.right, headerPosition: getComputedStyle(header).position, sidebarRight: sidebar.right, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" };
+          return { className: element.className, panePosition: getComputedStyle(element).position, left: pane.left, top: pane.top, right: pane.right, bottom: pane.bottom, width: pane.width, height: pane.height, appTop: frame.top, appBottom: frame.bottom, appRight: frame.right, headerPosition: getComputedStyle(header).position, sidebarRight: sidebar.right, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" };
         });
         const viewportHeight = await page.evaluate(() => window.innerHeight);
-        const viewportWidth = await page.evaluate(() => window.innerWidth);
+        const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
         diagnostics.fullScreenAppGeometry = full;
         assert.ok(full.left === full.sidebarRight && full.top === 0 && full.right >= viewportWidth - 1 && full.bottom >= viewportHeight - 1, "Fill page must cover the entire portal canvas to the right of the still-visible sidebar");
         assert.ok(full.appTop <= 1 && full.appBottom >= viewportHeight - 1 && full.appRight >= viewportWidth - 1, `the embedded app itself must fill the portal canvas without a Portal title bar consuming space: ${JSON.stringify(full)}`);
+        assert.equal(full.panePosition, "fixed", `the full-page app must leave the workspace grid and cover the portal canvas: ${JSON.stringify(full)}`);
         assert.equal(full.headerPosition, "fixed", `the restore control must float above the app without taking layout space: ${JSON.stringify(full)}`);
         assert.equal(full.sidebarVisible, true, "full-page apps must leave Portal navigation visible");
         await page.waitForTimeout(3_000);

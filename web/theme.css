@@ -132,7 +132,7 @@ body.collapsed .workspace #apps,body.collapsed .frame-toolbar{left:var(--portal-
 .app-frame-message{display:grid;align-content:center;justify-items:start;gap:12px;min-height:min(60vh,560px);padding:clamp(24px,6vw,72px);color:var(--text)}.app-frame-message h2,.app-frame-message p{margin:0}.app-frame-message p{max-width:55ch;color:var(--muted);line-height:1.6}.app-frame-open{display:inline-flex;align-items:center;min-height:42px;padding:0 16px;border:1px solid var(--blue);border-radius:7px;background:var(--blue);color:#fff;text-decoration:none;font-weight:600}.workspace-pane .app-frame-message{min-height:100%;padding:clamp(18px,4vw,40px)}#apps [hidden]{display:none!important}
 
 /* In saved full-page mode the app starts at the top of the portal canvas. */
-.workspace-pane.maximized:not(.editing){grid-template-rows:minmax(0,1fr);border:0}
+.workspace-pane.maximized:not(.editing){position:fixed;inset:0 0 0 var(--portal-sidebar-width);z-index:90;grid-template-rows:minmax(0,1fr);border:0;border-radius:0}
 .workspace-pane.maximized:not(.editing)>header{position:fixed;top:8px;right:8px;z-index:95;min-height:0;padding:0;border:0;background:transparent}
 .workspace-pane.maximized:not(.editing)>header>strong{display:none}
 .workspace-pane.maximized:not(.editing)>header .pane-tools{padding:4px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--panel),transparent 8%);box-shadow:0 4px 16px #0008}
