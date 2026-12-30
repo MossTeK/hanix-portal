@@ -13,7 +13,7 @@
       packages.${system} = {
         default = pkgs.stdenvNoCC.mkDerivation {
         pname = "hanix-portal";
-        version = "0.3.27";
+        version = "0.3.28";
         src = ./.;
         nativeBuildInputs = [ pkgs.bun ];
         buildPhase = ''
@@ -52,7 +52,7 @@
         iconAsset = self.packages.${system}.hanixIcon;
         lightIcon = "/assets/apps/light/hanix-portal.svg";
         lightIconAsset = self.packages.${system}.hanixIconLight;
-        version = "0.3.27";
+        version = "0.3.28";
         sourceRevision = self.rev or (self.dirtyRev or "uncommitted");
         systems = [ "x86_64-linux" ];
         capabilities = { web = true; sso = true; storage = true; vip = true; };
