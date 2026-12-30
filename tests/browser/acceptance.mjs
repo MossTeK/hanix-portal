@@ -963,18 +963,20 @@ async function runTarget(name, baseUrl) {
         assert.match(await page.locator(".workspace-pane").first().evaluate((pane) => pane.style.gridColumn), /span 6/, "half-screen app geometry must persist across reload");
         await page.getByRole("button", { name: /edit workspace/i }).click();
         await page.getByRole("button", { name: "Fill page" }).click();
-        const maximized = page.locator(".workspace-pane.maximized");
+        const editingMaximized = page.locator(".workspace-pane.maximized.editing");
+        await editingMaximized.waitFor();
+        await editingMaximized.getByRole("button", { name: "Save layout" }).click();
+        const maximized = page.locator(".workspace-pane.maximized:not(.editing)");
         await maximized.waitFor();
-        await maximized.getByRole("button", { name: "Save layout" }).click();
         const normalRestore = page.getByRole("button", { name: "Restore pane" });
         await normalRestore.waitFor();
-        assert.equal(await page.getByRole("button", { name: /edit workspace/i }).count(), 0, "a saved full-page app must leave edit mode before measuring its content area");
+        assert.equal(await page.locator(".workspace-pane.maximized.editing").count(), 0, "saving the layout must rerender the maximized app outside editor mode");
         const full = await maximized.evaluate((element) => {
           const pane = element.getBoundingClientRect();
           const frame = element.querySelector("iframe").getBoundingClientRect();
           const header = element.querySelector(":scope > header");
           const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
-          return { left: pane.left, top: pane.top, right: pane.right, bottom: pane.bottom, width: pane.width, height: pane.height, appTop: frame.top, appBottom: frame.bottom, appRight: frame.right, headerPosition: getComputedStyle(header).position, sidebarRight: sidebar.right, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" };
+          return { className: element.className, left: pane.left, top: pane.top, right: pane.right, bottom: pane.bottom, width: pane.width, height: pane.height, appTop: frame.top, appBottom: frame.bottom, appRight: frame.right, headerPosition: getComputedStyle(header).position, sidebarRight: sidebar.right, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" };
         });
         const viewportHeight = await page.evaluate(() => window.innerHeight);
         const viewportWidth = await page.evaluate(() => window.innerWidth);

@@ -1494,7 +1494,7 @@ function startShell(user) {
     target.querySelector("#workspace-save-layout").addEventListener("click", async () => {
       const result = await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(workspaceDraft) });
       if (!result.response.ok) { target.querySelector("#workspace-feedback").textContent = result.body.error || "Could not save workspace."; return; }
-      selectedWorkspace = result.body; workspaceDraft = null; workspaceEditing = false; await loadWorkspaces();
+      selectedWorkspace = result.body; workspaceDraft = null; workspaceEditing = false; await loadWorkspaces(); await renderWorkspace(viewName);
     });
     target.querySelector("#rename-workspace").addEventListener("click", async () => {
       const name = window.prompt("Workspace name", selectedWorkspace.name); if (!name?.trim()) return;
