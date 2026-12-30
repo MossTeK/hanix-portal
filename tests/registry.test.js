@@ -101,5 +101,14 @@ test("uses the registry's verified frame policy for permitted applications", asy
   );
   expect(apps).toHaveLength(1);
   expect(apps[0]).toMatchObject({ name: "Forgejo", launchable: true, mode: "embedded" });
+
+  records["/hanix/v1/manifest/current"].applications[0].portal.embeddable = false;
+  const deniedByRegistry = await registryApps(
+    { role: "administrator" },
+    { apps: () => [{ id: 3, registryId: "forgejo", mode: "embedded" }], syncRegistryApps() {} },
+    [`http://127.0.0.1:${server.port}`],
+  );
+  expect(deniedByRegistry).toHaveLength(1);
+  expect(deniedByRegistry[0]).toMatchObject({ launchable: true, mode: "external" });
   server.stop();
 });
