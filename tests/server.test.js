@@ -387,20 +387,25 @@ test("persists user-owned workspaces and preferences through server restart", as
       { id: "home-calendar", type: "widget", widgetType: "calendar", config: {}, x: 0, y: 3, w: 7, h: 4 },
       { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 7, y: 3, w: 5, h: 4 },
     ];
-    const preferences = await fetch(`${base}/api/preferences`, { method: "PUT", headers, body: JSON.stringify({ theme: "dark", homeLayout: "cards", homeDesktop, unexpected: "ignored" }) });
-    const savedHomeDesktop = homeDesktop.map((item) => ({ ...item, config: item.config ?? {}, minimized: false, maximized: false }));
-    expect(await preferences.json()).toEqual({ theme: "dark", homeLayout: "cards", homeDesktop: savedHomeDesktop });
+    const homeMobileDesktop = [{ id: "home-mobile-clock", type: "widget", widgetType: "clock", x: 0, y: 0, w: 12, h: 3 }];
+    const preferences = await fetch(`${base}/api/preferences`, { method: "PUT", headers, body: JSON.stringify({ theme: "dark", homeLayout: "cards", homeDesktop, homeMobileDesktop, unexpected: "ignored" }) });
+    const savedHomeDesktop = homeDesktop.map((item) => ({ ...item, config: item.config ?? {}, showTitleBar: true }));
+    const savedHomeMobileDesktop = homeMobileDesktop.map((item) => ({ ...item, config: {}, showTitleBar: true }));
+    expect(await preferences.json()).toEqual({ theme: "dark", homeLayout: "cards", homeDesktop: savedHomeDesktop, homeMobileDesktop: savedHomeMobileDesktop });
     const invalidHomeDesktop = await fetch(`${base}/api/preferences`, { method: "PUT", headers, body: JSON.stringify({ theme: "dark", homeLayout: "cards", homeDesktop: [{ id: "bad-widget", type: "widget", widgetType: "raw-json", x: 0, y: 0, w: 4, h: 3 }] }) });
     expect(invalidHomeDesktop.status).toBe(400);
     const groupResponse = await fetch(`${base}/api/workspaces/groups`, { method: "POST", headers, body: JSON.stringify({ name: "Dev" }) });
     expect(groupResponse.status).toBe(201);
     const group = await groupResponse.json();
     const layout = [{ id: "clock-1", type: "widget", widgetType: "clock", x: 0, y: 0, w: 4, h: 3 }];
-    const workspaceResponse = await fetch(`${base}/api/workspaces`, { method: "POST", headers, body: JSON.stringify({ name: "Main", groupId: group.id, layout }) });
+    const mobileLayout = [{ id: "mobile-clock-1", type: "widget", widgetType: "clock", x: 0, y: 0, w: 12, h: 3 }];
+    const workspaceResponse = await fetch(`${base}/api/workspaces`, { method: "POST", headers, body: JSON.stringify({ name: "Main", groupId: group.id, layout, mobileLayout }) });
     expect(workspaceResponse.status).toBe(201);
     const workspace = await workspaceResponse.json();
-    const savedLayout = [{ ...layout[0], config: {}, minimized: false, maximized: false }];
+    const savedLayout = [{ ...layout[0], config: {}, showTitleBar: true }];
+    const savedMobileLayout = [{ ...mobileLayout[0], config: {}, showTitleBar: true }];
     expect(workspace.layout).toEqual(savedLayout);
+    expect(workspace.mobileLayout).toEqual(savedMobileLayout);
     const unfiledResponse = await fetch(`${base}/api/workspaces`, { method: "POST", headers, body: JSON.stringify({ name: "Side workspace", layout: [] }) });
     expect(unfiledResponse.status).toBe(201);
     const unfiledWorkspace = await unfiledResponse.json();
@@ -422,9 +427,10 @@ test("persists user-owned workspaces and preferences through server restart", as
     await server.portalStore.close();
     server = await createServer();
     const restartedBase = `http://localhost:${server.port}`;
-    expect(await (await fetch(`${restartedBase}/api/preferences`, { headers: { cookie } })).json()).toEqual({ theme: "dark", homeLayout: "cards", homeDesktop: savedHomeDesktop });
+    expect(await (await fetch(`${restartedBase}/api/preferences`, { headers: { cookie } })).json()).toEqual({ theme: "dark", homeLayout: "cards", homeDesktop: savedHomeDesktop, homeMobileDesktop: savedHomeMobileDesktop });
     const restored = await (await fetch(`${restartedBase}/api/workspaces`, { headers: { cookie } })).json();
     expect(restored.workspaces.find((item) => item.id === workspace.id).layout).toEqual(savedLayout);
+    expect(restored.workspaces.find((item) => item.id === workspace.id).mobileLayout).toEqual(savedMobileLayout);
     expect(restored.groups.find((item) => item.id === group.id).name).toBe("Dev");
   } finally {
     if (server) {
@@ -439,6 +445,31 @@ test("persists user-owned workspaces and preferences through server restart", as
       HANIX_PORTAL_PORT: oldEnvironment.port,
     })) value === undefined ? delete process.env[key] : process.env[key] = value;
     rmSync(directory, { recursive: true, force: true });
+    await dropDatabase(name);
+  }
+});
+
+test("migrates stored workspace window state without changing layout or widget data", async () => {
+  const { name, url } = await createDatabase();
+  let store;
+  try {
+    store = new PortalStore(url, join(tmpdir(), "hanix-portal-missing-legacy.db"));
+    await store.initialize();
+    const [user] = await store.database`INSERT INTO users (username, password_hash, role, must_change) VALUES ('layout-migration-user', 'test-hash', 'viewer', false) RETURNING id`;
+    const legacyElement = { id: "legacy-clock", type: "widget", widgetType: "clock", config: { zone: "local" }, x: 2, y: 3, w: 4, h: 5, minimized: true, maximized: false };
+    const [workspace] = await store.database`INSERT INTO workspaces (user_id, name, layout) VALUES (${user.id}, 'Legacy layout', ${store.database.json([legacyElement])}) RETURNING id`;
+    await store.database`INSERT INTO user_preferences (user_id, preferences) VALUES (${user.id}, ${store.database.json({ theme: "dark", homeDesktop: [legacyElement] })})`;
+    await store.database`DELETE FROM portal_migrations WHERE name = 'workspace-title-bar-v1'`;
+    await store.close();
+    store = new PortalStore(url, join(tmpdir(), "hanix-portal-missing-legacy.db"));
+    await store.initialize();
+    const [savedWorkspace] = await store.database`SELECT layout FROM workspaces WHERE id = ${workspace.id}`;
+    const savedPreferences = await store.preferences(user.id);
+    const expected = [{ id: "legacy-clock", type: "widget", widgetType: "clock", config: { zone: "local" }, x: 2, y: 3, w: 4, h: 5, showTitleBar: true }];
+    expect(savedWorkspace.layout).toEqual(expected);
+    expect(savedPreferences.homeDesktop).toEqual(expected);
+  } finally {
+    if (store) await store.close();
     await dropDatabase(name);
   }
 });
