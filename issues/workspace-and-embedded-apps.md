@@ -51,16 +51,18 @@
 - [ ] Add focused regression coverage for sidebar expansion, workspace picker dialogs, resize/persist, half/full-screen layout, embedded app loading, permission filtering, and no history panel on Workspaces.
 - [ ] Verify desktop and mobile in Chrome with DevTools, including console and failed network requests.
 - [ ] Compare deployed screenshots against the approved render and the user's reported defects.
+- [ ] Verify PWA notification opt-in, push delivery to the current device only, disable/unsubscribe cleanup, and in-app fallback when browser permission is denied.
+- [ ] Verify installability and launch behavior on supported desktop, Android and iOS devices.
 - [ ] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
 
 ## Latest verification attempt
 
-- Date: 2026-12-29
+- Date: 2026-12-30
 - Target: `https://hanix.mossmsp.com`
 - Chrome DevTools Protocol: enabled by the browser acceptance harness.
-- Result: **blocked before portal login**; Authentik requested a one-time code, so 12 browser checks were skipped and no current authenticated screenshot comparison or workspace mutation was attempted.
-- Artifacts: `/home/moss/workspace/verification/portal-workspace-correction-acceptance/deployed-current/deployed/diagnostics.json` and screenshots in the same directory.
-- Next: continue source/regression work; resume authenticated acceptance when the authorized Authentik factor is available to the existing test session.
+- Result: authenticated Chrome reached deployed 0.3.33 Home. The baseline failed the candidate-version and sidebar/canvas geometry checks; a staging-only workspace mutation was skipped. This is not acceptance of the corrective release.
+- Candidate: source release 0.3.35 adds a push opt-in/test/disable lifecycle check and restricts test delivery to the current device. The candidate has not been deployed or compared with the approved renders.
+- Next: complete the documented deployment path, then rerun authenticated desktop/mobile Chrome acceptance and record render comparisons before checking any item complete.
 
 ### Isolated Chrome regression run (local Portal, not production acceptance)
 
