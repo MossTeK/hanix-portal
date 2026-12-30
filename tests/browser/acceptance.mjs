@@ -1003,7 +1003,9 @@ async function runTarget(name, baseUrl) {
         assert.equal(await page.getByRole("button", { name: "New workspace", exact: true }).isEnabled(), true, "restoring a full-page app must return to the usable workspace controls");
         await page.getByRole("button", { name: /edit workspace/i }).click();
         assert.equal(await page.getByRole("button", { name: /cancel edits/i }).isVisible(), true, "workspace editing controls must remain clickable after restoring an embedded app");
+        assert.equal(await page.locator(".workspace-pane iframe").evaluate((frame) => getComputedStyle(frame).pointerEvents), "none", "workspace controls must take pointer priority while the canvas is being edited");
         await page.getByRole("button", { name: /cancel edits/i }).click();
+        assert.equal(await page.locator(".workspace-pane iframe").evaluate((frame) => getComputedStyle(frame).pointerEvents), "auto", "embedded apps must return to interactive mode after cancelling workspace edits");
       });
     } else {
       diagnostics.checks.push({ name: "workspace persistence", passed: null, skipped: "workspace mutation requires PORTAL_BROWSER_MUTATIONS=1 for isolated staging or PORTAL_BROWSER_PRODUCTION_MUTATIONS=1 for a temporary production workspace" });
