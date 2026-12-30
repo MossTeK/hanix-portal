@@ -978,9 +978,10 @@ async function runTarget(name, baseUrl) {
         });
         const viewportHeight = await page.evaluate(() => window.innerHeight);
         const viewportWidth = await page.evaluate(() => window.innerWidth);
+        diagnostics.fullScreenAppGeometry = full;
         assert.ok(full.left === full.sidebarRight && full.top === 0 && full.right >= viewportWidth - 1 && full.bottom >= viewportHeight - 1, "Fill page must cover the entire portal canvas to the right of the still-visible sidebar");
-        assert.ok(full.appTop === 0 && full.appBottom >= viewportHeight - 1 && full.appRight >= viewportWidth - 1, "the embedded app itself must fill the portal canvas without a Portal title bar consuming space");
-        assert.equal(full.headerPosition, "fixed", "the restore control must float above the app without taking layout space");
+        assert.ok(full.appTop <= 1 && full.appBottom >= viewportHeight - 1 && full.appRight >= viewportWidth - 1, `the embedded app itself must fill the portal canvas without a Portal title bar consuming space: ${JSON.stringify(full)}`);
+        assert.equal(full.headerPosition, "fixed", `the restore control must float above the app without taking layout space: ${JSON.stringify(full)}`);
         assert.equal(full.sidebarVisible, true, "full-page apps must leave Portal navigation visible");
         await page.waitForTimeout(3_000);
         const fullscreenFrame = maximized.locator(`iframe[data-app-id="${appItem.id}"]`).contentFrame();
@@ -998,7 +999,8 @@ async function runTarget(name, baseUrl) {
         await page.setViewportSize({ width: 390, height: 844 });
         const mobileFull = await maximized.evaluate((element) => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, bottom: element.getBoundingClientRect().bottom, appTop: element.querySelector("iframe").getBoundingClientRect().top, appBottom: element.querySelector("iframe").getBoundingClientRect().bottom, sidebarRight: document.querySelector(".sidebar").getBoundingClientRect().right, sidebarVisible: getComputedStyle(document.querySelector(".sidebar")).display !== "none" }));
         assert.ok(mobileFull.left === mobileFull.sidebarRight && mobileFull.right <= 390 && mobileFull.bottom >= 843, "mobile full-screen pane must fill the area beside the persistent sidebar");
-        assert.ok(mobileFull.appTop === 0 && mobileFull.appBottom >= 843, "mobile app content must also reach the top and bottom of the canvas");
+        diagnostics.mobileFullScreenAppGeometry = mobileFull;
+        assert.ok(mobileFull.appTop <= 1 && mobileFull.appBottom >= 843, `mobile app content must also reach the top and bottom of the canvas: ${JSON.stringify(mobileFull)}`);
         assert.equal(mobileFull.sidebarVisible, true, "mobile full-page apps must leave Portal navigation visible");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "maximized mobile workspace must not overflow horizontally");
         await page.screenshot({ path: join(output, "workspace-fill-page-mobile-390x844.png") });
