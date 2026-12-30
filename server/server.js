@@ -210,7 +210,7 @@ export async function registryApps(
           capabilities: app.capabilities,
           launchable,
           url: launchable ? `https://${domain}/` : "",
-          mode: app.portal?.embeddable === true ? "embedded" : (grant?.mode ?? "external"),
+          mode: app.portal?.embeddable === true ? "embedded" : "external",
           source: "hanix-registry",
           enabled: true,
           registryManaged: true,
