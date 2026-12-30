@@ -996,6 +996,8 @@ async function runTarget(name, baseUrl) {
         const maximized = page.locator(".workspace-pane.maximized:not(.editing)");
         await maximized.waitFor();
         assert.equal(await page.locator(".workspace-heading").isVisible(), false, "fullscreen app mode must hide workspace chrome above the embedded app");
+        assert.equal(await page.locator("#view > .page-heading").isVisible(), false, "fullscreen app mode must hide directory heading chrome");
+        assert.equal(await page.locator("#view > #workspace-controls").isVisible(), false, "fullscreen app mode must hide directory action chrome");
         const normalRestore = page.getByRole("button", { name: "Restore pane" });
         await normalRestore.waitFor();
         assert.equal(await page.locator(".workspace-pane.maximized.editing").count(), 0, "saving the layout must rerender the maximized app outside editor mode");
@@ -1040,7 +1042,7 @@ async function runTarget(name, baseUrl) {
         await normalRestore.click();
         await page.locator(".workspace-pane.maximized").waitFor({ state: "detached" });
         await page.getByRole("button", { name: /edit workspace/i }).waitFor();
-        assert.equal(await page.getByRole("button", { name: "New workspace", exact: true }).isEnabled(), true, "restoring a full-page app must return to the usable workspace controls");
+        assert.equal(await page.getByRole("button", { name: "All workspaces", exact: true }).isEnabled(), true, "restoring a full-page app must return to the usable workspace controls");
         await page.getByRole("button", { name: /edit workspace/i }).click();
         assert.equal(await page.getByRole("button", { name: /cancel edits/i }).isVisible(), true, "workspace editing controls must remain clickable after restoring an embedded app");
         assert.equal(await page.locator(".workspace-pane .pane-content").evaluate((content) => getComputedStyle(content).pointerEvents), "none", "workspace controls must take pointer priority while the canvas is being edited");
