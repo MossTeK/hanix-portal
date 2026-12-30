@@ -50,11 +50,21 @@
 
 - [x] Add focused regression coverage for sidebar expansion, workspace picker dialogs, resize/persist, half/full-screen layout, embedded app loading, permission filtering, and no history panel on Workspaces.
 - [x] Verify desktop and mobile in Chrome with DevTools, including console and failed network requests.
-- [ ] Compare deployed screenshots against the approved render and the user's reported defects.
+- [x] Compare deployed screenshots against the approved render and the user's reported defects.
 - [x] Verify PWA notification opt-in, push delivery to the current device only, disable/unsubscribe cleanup, and in-app fallback when browser permission is denied.
 - [ ] Verify installability and launch behavior on supported desktop, Android and iOS devices.
 - [x] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
-- [ ] Restore a healthy Portal owner and public route after the .48 controller/ownership incident, then verify the exact .48 revision on all three fleet nodes before acceptance.
+- [x] Restore a healthy Portal owner and public route after the .48 controller/ownership incident, then verify the corrective release on all three fleet nodes before acceptance.
+
+### Authenticated deployed release 0.3.51 (2026-12-30)
+
+- Source PR #75 merged as `dcb56064a91845182830702e00db786d4ce7d9a2`; registry PR #63 merged as `d84dbe5211b4ad63867a68596daca043641a1312`; private fleet PR #61 merged as `8da3c79b5c74e28500c6496d2c889b06ee3a5979`.
+- HaNix evaluated and activated the fleet revision on nodes 1–3. Active generations: node1 `/nix/store/5phr5ymbldiryqrycnj8sjqlqccxip6j-nixos-system-node1-27.05.20261206.f13cc22`; node2 `/nix/store/x1sh3r3nqblpzg1p829p5zxcxync3nn4-nixos-system-node2-27.05.20261206.f13cc22`; node3 `/nix/store/3f7iq7hda6yxq84l99ml65s1m23shddb-nixos-system-node3-27.05.20261206.f13cc22`. Node2 served the Portal owner, and the public route returned HTTP 200 in five consecutive probes after deployment and again after browser testing.
+- Google Chrome 158 with DevTools authenticated through `https://hanix.mossmsp.com`. The final rerun passed 18 checks, failed 0, and skipped 2 because the authorized catalog has no external-mode apps. It covered authorized sidebar launchers, Portal exclusion from Portal-owned launchers and pickers, app embeds, app/widget dialogs, workspace persistence and sizing, full-canvas layout/restore on desktop and mobile, live telemetry, PWA manifest/service worker, and push delivery/disable cleanup.
+- Side-by-side review of renders 04–06 and the authenticated deployed screenshots confirmed the sidebar/canvas/editor hierarchy and modal app/widget selection. Test workspaces used actual authorized apps and were deleted after the run; no render/demo data was inserted. In the selected workspace full-page screenshot, the app fills the full content area to the right of the persistent sidebar. The Portal is absent from its own Home launcher, Home editor, and workspace picker; Authentik's own inner “My applications” page remains app-owned content.
+- Evidence: `/home/moss/workspace/verification/portal-corrective-2026-12-30/release-0.3.51/deployed-rerun/deployed/` (screenshots, trace, sanitized DevTools diagnostics). The push test notification was received by the current Chrome service worker and the temporary subscription was removed. Captured HTTP failures are the intentional denied/invalid/offline probes and an embedded Outline `POST /api/auth.info` 401; Outline still rendered its authenticated Home/document list. No uncaught Portal runtime errors were recorded.
+- The live Portal issue remains open. The GitHub Project item is still `Backlog` because the available GitHub CLI token lacks `read:project` and the connected GitHub tool has no project-item update operation; no duplicate project or issue was created. Notion remains `In progress`.
+- Actual PWA installation and launch on physical Android/iOS devices is still unverified. `adb devices -l` found no attached Android device and no iOS device utility is installed on `main-node`; browser viewport emulation does not satisfy this acceptance item.
 
 ## Latest verification attempt
 
