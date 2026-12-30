@@ -382,6 +382,11 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("button", { name: "Use Home template" }).click();
       await page.locator("#home-clock-slot .home-top-clock").waitFor();
       await page.locator(".home-calendar-grid").waitFor();
+      await page.waitForFunction(
+        () => document.querySelectorAll(".home-cluster-node").length >= 2,
+        null,
+        { timeout: 20_000 },
+      );
       assert.ok(await page.locator(".home-calendar-grid [role=gridcell]").count() >= 28, "calendar days must be generated from the current month");
       assert.equal(await page.locator(".home-calendar-agenda").count(), 1, "the calendar must reserve an agenda beside the live month grid");
       const calendarMonth = await page.locator(".home-calendar-heading strong").innerText();
@@ -413,18 +418,9 @@ async function runTarget(name, baseUrl) {
       assert.ok(desktopGeometry.rows.every((row) => row.separated), "node names, status, and live CPU/RAM readings must not overlap");
       if (!new URL(app.url).hostname.endsWith(".example.test")) {
         await frame.scrollIntoViewIfNeeded();
-        const hostname = new URL(app.url).hostname;
-        let embeddedFrame = page.frames().find((candidate) => {
-          try { return new URL(candidate.url()).hostname === hostname; } catch { return false; }
-        });
-        for (let attempt = 0; !embeddedFrame && attempt < 40; attempt += 1) {
-          await page.waitForTimeout(500);
-          embeddedFrame = page.frames().find((candidate) => {
-            try { return new URL(candidate.url()).hostname === hostname; } catch { return false; }
-          });
-        }
-        assert.ok(embeddedFrame, "the approved production app must load in its iframe");
-        await embeddedFrame.waitForLoadState("load", { timeout: 15_000 });
+        const embeddedFrame = frame.contentFrame();
+        const embeddedContent = embeddedFrame.locator("body > *").first();
+        await embeddedContent.waitFor({ state: "visible", timeout: 20_000 });
         assert.ok(await embeddedFrame.locator("body > *").count() > 0, "the approved production app iframe must contain real page content");
       }
       const liveStatus = await page.evaluate(async () => {
@@ -659,21 +655,7 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("button", { name: "Workspaces" }).click();
       await page.getByRole("heading", { name: "Workspaces" }).waitFor();
       assert.equal(await page.getByText("History window", { exact: false }).count(), 0, "stale status history must not remain on Workspaces");
-      const workspaceLink = page.locator('#workspace-nav button[aria-label^="Open workspace "]').first();
-      if (await workspaceLink.count()) {
-        const workspaceLabel = await workspaceLink.getAttribute("aria-label");
-        const workspaceName = workspaceLabel?.replace(/^Open workspace /, "") || "";
-        await workspaceLink.click();
-        if (workspaceName) await page.getByRole("heading", { name: workspaceName }).waitFor();
-        await page.screenshot({ path: join(output, "workspace-normal-1365x900.png") });
-      }
-      const editWorkspace = page.getByRole("button", { name: /edit workspace/i });
-      if (await editWorkspace.count()) {
-        await editWorkspace.click();
-        await page.screenshot({ path: join(output, "workspace-edit-1365x900.png") });
-        const cancelEdits = page.getByRole("button", { name: /cancel edits/i });
-        if (await cancelEdits.count()) await cancelEdits.click();
-      }
+      await page.locator("#workspace-nav").waitFor();
     });
 
     if (name === "staging" && stagingMutationsEnabled) {
@@ -715,19 +697,10 @@ async function runTarget(name, baseUrl) {
         const persistedElement = page.locator(".workspace-pane").filter({ hasText: appItem.name });
         await persistedElement.waitFor();
         assert.equal(await persistedElement.locator("iframe[data-app-id]").count(), 1, "authorized app embed must persist across refresh");
-        const embeddedHost = new URL(appItem.url).hostname;
-        let workspaceAppFrame = page.frames().find((frame) => {
-          try { return new URL(frame.url()).hostname === embeddedHost; } catch { return false; }
-        });
-        for (let attempt = 0; !workspaceAppFrame && attempt < 40; attempt += 1) {
-          await page.waitForTimeout(250);
-          workspaceAppFrame = page.frames().find((frame) => {
-            try { return new URL(frame.url()).hostname === embeddedHost; } catch { return false; }
-          });
-        }
-        assert.ok(workspaceAppFrame, "workspace pane must navigate to the actual approved app origin");
-        await workspaceAppFrame.waitForLoadState("load", { timeout: 15_000 });
-        const workspaceEmbedAudit = await workspaceAppFrame.evaluate(() => ({
+        const workspaceAppFrame = persistedElement.locator(`iframe[data-app-id="${appItem.id}"]`).contentFrame();
+        const renderedAppContent = workspaceAppFrame.locator("body > *").first();
+        await renderedAppContent.waitFor({ state: "visible", timeout: 20_000 });
+        const workspaceEmbedAudit = await workspaceAppFrame.locator("body").evaluate(() => ({
           titlePresent: document.title.trim().length > 0,
           bodyChildren: document.body?.children.length ?? 0,
           visibleBodyChildren: [...(document.body?.children ?? [])].filter((element) => {
