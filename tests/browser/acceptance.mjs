@@ -258,6 +258,7 @@ async function runTarget(name, baseUrl) {
           assetManifest: assetManifestResponse.ok ? await assetManifestResponse.json() : null,
           pwaStatus: pwaResponse?.status ?? 0,
           pwa,
+          serviceWorkerSource: await (await fetch("/service-worker.js")).text(),
           pwaIconStatuses: await Promise.all((pwa?.icons ?? []).map(async (icon) => (await fetch(icon.src)).status)),
           serviceWorkerSupport: "serviceWorker" in navigator,
           serviceWorkers: "serviceWorker" in navigator ? (await navigator.serviceWorker.getRegistrations()).map((registration) => ({
@@ -279,6 +280,8 @@ async function runTarget(name, baseUrl) {
       assert.ok(Array.isArray(result.assetManifest.registryIcons), "asset lookup must be separate from the live application directory");
       assert.equal(result.pwaStatus, 200, "the linked web app manifest must load");
       assert.equal(result.pwa.display, "standalone");
+      assert.match(result.serviceWorkerSource, new RegExp(`hanix-portal-shell-v${expectedAssetVersion.replaceAll(".", "\\.")}`), "the deployed service-worker cache must use the current Portal version so existing PWAs discard stale shell assets");
+      assert.match(result.serviceWorkerSource, new RegExp(`/theme\\.css\\?v=${expectedAssetVersion.replaceAll(".", "\\.")}`), "the service worker must preload the same versioned stylesheet as the current shell");
       assert.ok(result.pwaIconStatuses.length >= 4 && result.pwaIconStatuses.every((status) => status === 200), "PWA standard and maskable icons must all load");
       assert.ok(result.serviceWorkerSupport && result.serviceWorkers.some((worker) => worker.active === "activated"), "the Portal must register an active shell service worker");
       const shellHtml = await readFile(new URL("../../web/index.html", import.meta.url), "utf8");
