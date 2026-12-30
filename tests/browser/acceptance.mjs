@@ -521,6 +521,14 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.getByRole("link", { name: `Open ${external.name}` }).getAttribute("target"), "_blank", "opening an external app requires an explicit user click");
       assert.equal(unexpectedPopup, false, "opening the Portal fallback must not launch an unsolicited browser window");
       assert.equal(new URL(page.url()).hostname, new URL(baseUrl).hostname, "external-mode apps must not open a separate browser window");
+      const visibleFallbackCount = () => page.locator("#apps .app-frame-message").evaluateAll((panels) => panels.filter((panel) => !panel.hidden && getComputedStyle(panel).display !== "none").length);
+      assert.equal(await visibleFallbackCount(), 1, "only the selected external app fallback may be visible");
+      const secondExternal = launchers.find((item) => item.mode === "external" && item.id !== external.id);
+      if (secondExternal) {
+        await page.locator("#home-app-list button").filter({ hasText: secondExternal.name }).click();
+        assert.equal(await visibleFallbackCount(), 1, "switching external apps must hide the previously selected fallback");
+        assert.equal(await page.locator("#apps .frame-toolbar:not([hidden])").count(), 1, "only the selected app toolbar may remain visible");
+      }
       await page.locator('button[data-view="home"]').click();
     });
 
