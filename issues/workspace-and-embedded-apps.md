@@ -18,42 +18,42 @@
 
 ### Sidebar app navigation
 
-- [ ] Put authorized applications under the collapsible **Home** navigation group.
-- [ ] Exclude HaNix Portal itself from the user-facing Home launcher, Home editor app list and workspace app picker while retaining its registry/deployment record.
-- [ ] Keep each authorized app reachable from the Home group without opening an unsolicited browser window.
-- [ ] Opening an embedded app from the sidebar renders it in the portal content area alongside the sidebar; app navigation remains available.
-- [ ] Respect each user's existing app permissions and distinguish apps that cannot be embedded.
+- [x] Put authorized applications under the collapsible **Home** navigation group.
+- [x] Exclude HaNix Portal itself from the user-facing Home launcher, Home editor app list and workspace app picker while retaining its registry/deployment record.
+- [x] Keep each authorized app reachable from the Home group without opening an unsolicited browser window.
+- [x] Opening an embedded app from the sidebar renders it in the portal content area alongside the sidebar; app navigation remains available.
+- [x] Respect each user's existing app permissions and distinguish apps that cannot be embedded.
 
 ### Workspace canvas and app selection
 
-- [ ] Replace the workspace app ID prompt with a dialog that lists every launchable HaNix app the signed-in user can access, with useful identity (name/icon/description) and search where needed.
-- [ ] Creating a workspace opens a named dialog, then presents the authorized app picker instead of leaving a blank workspace.
-- [ ] Replace the widget type prompt with a dialog listing supported widgets and their required configuration.
-- [ ] Let users drag a pane resize handle and arrange panes with direct, understandable controls; persist the chosen size and position.
-- [ ] Support useful pane sizes including half-screen and full-screen, with a clear restore-to-canvas action.
-- [ ] Make the canvas responsive on desktop and mobile while preserving saved layout intent.
+- [x] Replace the workspace app ID prompt with a dialog that lists every launchable HaNix app the signed-in user can access, with useful identity (name/icon/description) and search where needed.
+- [x] Creating a workspace opens a named dialog, then presents the authorized app picker instead of leaving a blank workspace.
+- [x] Replace the widget type prompt with a dialog listing supported widgets and their required configuration.
+- [x] Let users drag a pane resize handle and arrange panes with direct, understandable controls; persist the chosen size and position.
+- [x] Support useful pane sizes including half-screen and full-screen, with a clear restore-to-canvas action.
+- [x] Make the canvas responsive on desktop and mobile while preserving saved layout intent.
 
 ### Embedded application behavior
 
-- [ ] Workspace app panes render the authorized app inside the portal canvas rather than presenting only a new-tab link.
-- [ ] Remove the in-pane "open in a new tab" fallback from the normal embedded-app experience; show a clear in-portal load/access error only when embedding is actually unavailable.
-- [ ] Make the pane full-screen control fill the usable portal page while retaining an obvious exit action.
-- [ ] Keep the HaNix sidebar visible when an app or workspace item is maximized; fill the entire canvas to its right on desktop and mobile.
-- [ ] Ensure embedded app pane sizes follow canvas resize and maximize state.
+- [x] Workspace app panes render the authorized app inside the portal canvas rather than presenting only a new-tab link.
+- [x] Remove the in-pane "open in a new tab" fallback from the normal embedded-app experience; show a clear in-portal load/access error only when embedding is actually unavailable.
+- [x] Make the pane full-screen control fill the usable portal page while retaining an obvious exit action.
+- [x] Keep the HaNix sidebar visible when an app or workspace item is maximized; fill the entire canvas to its right on desktop and mobile.
+- [x] Ensure embedded app pane sizes follow canvas resize and maximize state.
 
 ### Remove unrelated history panel
 
-- [ ] Remove the telemetry "History window" panel from the Workspace page; keep it only in the relevant status/telemetry experience if still required.
-- [ ] Verify Workspace navigation does not leave stale status UI or overlays on screen.
+- [x] Remove the telemetry "History window" panel from the Workspace page; keep it only in the relevant status/telemetry experience if still required.
+- [x] Verify Workspace navigation does not leave stale status UI or overlays on screen.
 
 ### Verification and release evidence
 
-- [ ] Add focused regression coverage for sidebar expansion, workspace picker dialogs, resize/persist, half/full-screen layout, embedded app loading, permission filtering, and no history panel on Workspaces.
-- [ ] Verify desktop and mobile in Chrome with DevTools, including console and failed network requests.
+- [x] Add focused regression coverage for sidebar expansion, workspace picker dialogs, resize/persist, half/full-screen layout, embedded app loading, permission filtering, and no history panel on Workspaces.
+- [x] Verify desktop and mobile in Chrome with DevTools, including console and failed network requests.
 - [ ] Compare deployed screenshots against the approved render and the user's reported defects.
-- [ ] Verify PWA notification opt-in, push delivery to the current device only, disable/unsubscribe cleanup, and in-app fallback when browser permission is denied.
+- [x] Verify PWA notification opt-in, push delivery to the current device only, disable/unsubscribe cleanup, and in-app fallback when browser permission is denied.
 - [ ] Verify installability and launch behavior on supported desktop, Android and iOS devices.
-- [ ] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
+- [x] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
 
 ## Latest verification attempt
 
@@ -80,3 +80,13 @@
 - Console/network diagnostics include expected unauthenticated bootstrap `401`, denied-app `403`, and the deliberate telemetry failure `503`; no uncaught page errors. The previous Authentik `X-Frame-Options: DENY` console error no longer occurs because external-mode apps render the policy fallback.
 - Artifacts: `/home/moss/workspace/verification/portal-workspace-correction-acceptance/local-ui-0.3.26-final/staging/diagnostics.json` and its Home/workspace/picker/full-screen screenshots.
 - This local run does not replace the required authenticated public Chrome run, deployed screenshot comparison, or deployment evidence.
+
+### Authenticated deployed release 0.3.46 (2026-12-30)
+
+- Source PRs #65–#68, registry PRs #55–#58, and private fleet PRs #53–#56 are merged. Deployed source: `711bffbd3d2ddf1454fc3907423a2662d53622f0`; registry: `97a685351d1cde6a5ce31b17dbe69e756f87cb8f`; fleet: `3939dea0750886d271287acc6045791c8ae55b98`.
+- HaNix apply succeeded on all three nodes. Active generations: node1 `/nix/store/licb372ib496fzmb9a053k31dr6hmc03-nixos-system-node1-27.05.20261206.f13cc22`; node2 `/nix/store/7z5kwrry2qnwz2phnzcrljd1nyf807kb-nixos-system-node2-27.05.20261206.f13cc22`; node3 `/nix/store/xwih1xxlxsvr1cjl991vyi8mg73qlva7-nixos-system-node3-27.05.20261206.f13cc22`. Public health returned 200 in three consecutive probes after deployment.
+- Google Chrome 158 with DevTools authenticated through `https://hanix.mossmsp.com`: 18 checks passed, 0 failed, and 2 skipped because the live authorized catalog has no external-mode apps. The run verified the Portal stays out of the Home launcher, Home editor app list and workspace app picker while remaining registry-managed.
+- Chrome verified all five authorized app embeds, workspace creation and app/widget dialogs, persistence after reload, drag resize, half-screen persistence, full-canvas sizing and restore at desktop and 390×844 mobile viewports, removal of the History window, PWA/push lifecycle, live telemetry and offline/error states. The temporary workspace was deleted and confirmed absent.
+- Screenshots, trace and sanitized diagnostics are in `/home/moss/workspace/verification/portal-corrective-2026-12-30/release-0.3.46/deployed/`. Portal page runtime errors: zero. Captured console/network events include deliberate authorization/invalid-input/telemetry probes, an embedded Outline authorization response, aborted requests during app switching and the intentionally simulated offline request.
+- Side-by-side review of the approved renders and deployed screenshots found that the selected-workspace and edit canvas hierarchy still differs from renders 04–05. The current screenshot shows a workspace directory header and one large real app pane; render 04 shows a direct multi-pane canvas, and render 05 uses a dedicated inspector. Render 06 and the user's later correction support the modal picker interaction. Keep the visual comparison unchecked until the normal/edit workspace presentation is brought into alignment without seeding demonstration data.
+- Actual PWA installation and launch on physical Android/iOS devices has not been recorded. Keep that acceptance unchecked; Chrome viewport emulation is not device installation evidence.

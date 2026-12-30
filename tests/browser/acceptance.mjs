@@ -893,6 +893,8 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.locator(".workspace-pane.app-pane:not(.maximized) > header").evaluate((header) => getComputedStyle(header).display), "none", "normal app panes must not add Portal window chrome around the native app UI");
         const persistedElement = page.locator(".workspace-pane").filter({ hasText: appItem.name });
         await persistedElement.waitFor();
+        assert.equal(await page.locator("#workspace-inspector").count(), 1);
+        assert.equal(await page.locator("#workspace-inspector").isVisible(), false, "normal workspace view must give the complete canvas back its space");
         assert.equal(await persistedElement.locator("iframe[data-app-id]").count(), 1, "authorized app embed must persist across refresh");
         const workspaceAppFrame = persistedElement.locator(`iframe[data-app-id="${appItem.id}"]`).contentFrame();
         const renderedAppContent = workspaceAppFrame.locator("body > *:visible").first();
@@ -919,6 +921,19 @@ async function runTarget(name, baseUrl) {
         await page.screenshot({ path: join(output, "workspace-normal-1365x900.png") });
         await page.getByRole("button", { name: /edit workspace/i }).click();
         await page.screenshot({ path: join(output, "workspace-edit-1365x900.png") });
+        const editLayout = await page.evaluate(() => {
+          const main = document.querySelector(".workspace-main").getBoundingClientRect();
+          const inspector = document.querySelector("#workspace-inspector").getBoundingClientRect();
+          return { inspectorVisible: !document.querySelector("#workspace-inspector").hidden, mainRight: main.right, inspectorLeft: inspector.left, inspectorWidth: inspector.width };
+        });
+        assert.equal(editLayout.inspectorVisible, true, "editing must show the dedicated workspace inspector");
+        assert.ok(editLayout.mainRight <= editLayout.inspectorLeft + 1 && editLayout.inspectorWidth >= 280, `the inspector must shrink, not cover, the workspace canvas: ${JSON.stringify(editLayout)}`);
+        await page.getByRole("tab", { name: "Layout" }).click();
+        assert.equal(await page.getByRole("button", { name: "Rename workspace" }).isVisible(), true, "workspace settings must be available from the Layout tab");
+        await page.getByRole("tab", { name: "Elements" }).click();
+        await page.locator("#workspace-inspector-search").fill("Applications");
+        assert.equal(await page.getByRole("button", { name: "Add widget" }).isVisible(), false, "inspector search must filter element categories");
+        await page.locator("#workspace-inspector-search").fill("");
         await page.getByRole("button", { name: "Add widget" }).click();
         const widgets = page.getByRole("dialog", { name: "Add a widget" });
         await page.screenshot({ path: join(output, "workspace-widget-picker-1365x900.png") });
