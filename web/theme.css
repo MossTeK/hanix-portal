@@ -78,6 +78,8 @@ body.light{color-scheme:light;--bg:#fafafa;--panel:#fff;--line:#d8d8d8;--text:#1
 
 /* Home header and application search follow the approved render. */
 .workspace #view{overflow-x:clip}
+.workspace #view:has(.home-heading){overflow-x:visible}
+.home-heading>div:first-child{margin-left:8px}
 .home-heading{position:sticky;z-index:5;top:0;display:flex;align-items:center;min-height:64px;height:64px;margin:-34px -34px 22px;padding:0 18px;background:#0d0d0d;border-bottom:1px solid var(--line)}
 .home-heading{color:#f2f2f2}.home-heading h1{margin:0;color:#f2f2f2;font-size:22px;font-weight:650;letter-spacing:-.02em}
 .home-heading .home-actions{display:flex;align-items:center;gap:14px;margin:0 0 0 auto}

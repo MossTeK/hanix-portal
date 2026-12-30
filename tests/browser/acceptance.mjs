@@ -354,6 +354,18 @@ async function runTarget(name, baseUrl) {
       await page.locator(".home-desktop-pane").filter({ hasText: "Service notifications" }).waitFor({ state: "visible" });
     });
 
+    await check("Home heading remains visible inside its overflow boundary", async () => {
+      const visible = await page.locator(".home-heading h1").evaluate((heading) => {
+        const text = heading.firstChild;
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, 1);
+        const bounds = range.getBoundingClientRect();
+        return document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)?.closest("h1") === heading;
+      });
+      assert.equal(visible, true, "the first letter of Home must not be clipped by the canvas overflow boundary");
+    });
+
     await check("Home board template renders live widgets and authorized embeds", async () => {
       await page.setViewportSize({ width: 1365, height: 900 });
       const savedBefore = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
