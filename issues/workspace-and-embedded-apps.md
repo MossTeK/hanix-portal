@@ -68,6 +68,19 @@
 
 ## Latest verification attempt
 
+### Home and workspace editor unification (existing Notion Task #25 / GitHub issue #25)
+
+- [ ] Home and named workspaces use the same canvas renderer, element schema, draft lifecycle, edit controls, and save/cancel behavior; a new Home stays compact and does not automatically add apps.
+- [ ] Normal view has no editing controls; edit mode supports add, configure, delete, arrange, resize, title-bar changes, save, and cancel.
+- [ ] Title-bar preferences persist, hiding chrome while retaining element content; old minimized/maximized state migrates without replacing user layouts.
+- [ ] Desktop/mobile layouts are independent, touch and keyboard controls work, and pane placement has no overlap or large empty rows.
+- [ ] Browser and server tests cover Home/workspace saves, cancel, resize, deletion, persistence, user isolation, and refresh.
+- [ ] Approved render comparison, authenticated Chrome/DevTools evidence, merged source and registry/fleet pins, deployed generations, and live acceptance are recorded.
+- [x] Keep HaNix Portal's deployment catalog record, but exclude the Portal itself from its Home app list, Home editor app picker, and workspace app picker.
+
+- Current source worktree 0.3.53 staging rerun: headed Chrome passed 19 checks, failed 0, and skipped 2 production-only checks (live fleet administration and push delivery). It verified Portal exclusion, Home and workspace editing, common pane controls, resize, widget configure/delete, independent mobile layout, keyboard/touch reorder, title-bar persistence, and workspace cleanup. Artifacts: `/home/moss/workspace/verification/portal-task25-local.1hCMsw/browser/staging/` (screenshots, trace, and diagnostics). DevTools recorded zero uncaught page errors; the 10 console errors and 29 failed requests include expected denied/offline probes and browser-aborted navigations. This isolated staging run does not replace authenticated public-route acceptance or promotion evidence.
+- An earlier 0.3.53 staging attempt detected stale generated `dist/index.html` and service-worker versions (0.3.52), then failed the static asset version assertion. The build script now copies all served shell assets; the full failure diagnostics remain at `/home/moss/workspace/verification/portal-task25-local.oI1kwF/browser/staging/diagnostics.json`.
+
 - Date: 2026-12-30
 - Target: isolated local Portal 0.3.51 at `http://127.0.0.1:18081`, with the same checked-in static bundle and a temporary authorized embedded app served from `127.0.0.1:18082`.
 - Chrome acceptance suite: 17 passed, 0 failed, 2 production-only checks skipped (live fleet admin observations and push delivery). It exercised local login, responsive Home, app search, notification dialog, a real authenticated embedded app route, authorized application selection, external-app behavior, workspace picker/edit/persistence/resize/full-canvas restore, offline shell, and honest unavailable telemetry.

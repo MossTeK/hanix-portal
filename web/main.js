@@ -105,19 +105,64 @@ function startShell(user) {
   let selectedWorkspace = null;
   let workspaceEditing = false;
   let workspaceDraft = null;
+  let workspaceFullscreenElementId = null;
   let preferences = {};
   let applicationDirectory = [];
   let registryIconAssets = new Map();
-  const isPortalCatalogEntry = (item) => item?.registryManaged && item.registryId === "hanix-portal";
+  const isPortalCatalogEntry = (item) => item?.registryId === "hanix-portal";
   let preferencesLoaded = false;
   let applicationDirectoryLoaded = false;
   let homeDesktopLoaded = false;
   let homeEditing = false;
   let homeDraft = null;
+  let homeEditingLayoutKey = "homeDesktop";
   let homePickerKind = "app";
   let homeConfiguredIndex = -1;
   let draggedHomeIndex = -1;
   let homeInspectorCategory = "all";
+  const usesMobileLayout = () => window.matchMedia("(max-width: 700px)").matches;
+  const homeLayoutKey = () => usesMobileLayout() ? "homeMobileDesktop" : "homeDesktop";
+  const stackForMobile = (layout) => {
+    let nextRow = 0;
+    const ordered = [...layout].sort((a, b) => a.y - b.y || a.x - b.x);
+    return ordered.map((element) => {
+      const maxHeight = Math.max(1, Math.floor(37 / ordered.length));
+      const h = Math.max(1, Math.min(Number(element.h) || 1, maxHeight));
+      const stacked = { ...element, x: 0, y: nextRow, w: 12, h };
+      nextRow += h;
+      return stacked;
+    });
+  };
+  const savedHomeLayout = (key = homeLayoutKey()) => {
+    if (Array.isArray(preferences[key])) return preferences[key];
+    const desktop = Array.isArray(preferences.homeDesktop) ? preferences.homeDesktop : [];
+    return key === "homeMobileDesktop" ? stackForMobile(desktop) : desktop;
+  };
+  const homeDraftLayout = () => homeDraft?.[homeDraft.editLayoutKey] ?? savedHomeLayout(homeEditingLayoutKey);
+  const workspaceLayoutKey = (workspace = selectedWorkspace, forEditing = false) => usesMobileLayout() && (forEditing || Array.isArray(workspace?.mobileLayout)) ? "mobileLayout" : "layout";
+  const currentWorkspaceLayout = (workspace = selectedWorkspace) => {
+    if (usesMobileLayout()) return Array.isArray(workspace?.mobileLayout) ? workspace.mobileLayout : stackForMobile(workspace?.layout ?? []);
+    return workspace?.layout ?? [];
+  };
+  const draftWorkspaceLayout = () => workspaceDraft?.[workspaceDraft.editLayoutKey] ?? currentWorkspaceLayout();
+  function findCanvasPosition(layout, width, height, mobile = usesMobileLayout()) {
+    const paneWidth = mobile ? 12 : width;
+    for (let y = 0; y <= Math.min(36, 48 - height); y++) {
+      for (let x = 0; x <= 12 - paneWidth; x++) {
+        const overlaps = layout.some((item) => x < item.x + item.w && x + paneWidth > item.x && y < item.y + item.h && y + height > item.y);
+        if (!overlaps) return { x, y, w: paneWidth, h: height };
+      }
+    }
+    return null;
+  }
+  let mobileBreakpointActive = usesMobileLayout();
+  window.addEventListener("resize", () => {
+    const next = usesMobileLayout();
+    if (next === mobileBreakpointActive) return;
+    mobileBreakpointActive = next;
+    if (!homeEditing && !view.hidden && document.querySelector("#home-desktop-elements")) renderHomeDesktop();
+    if (!workspaceEditing && selectedWorkspace) renderWorkspace("workspaces");
+  });
   const collapsedFolders = new Set();
   const pushStatus = () => view.querySelector("[data-push-status]");
   const setPushStatus = (message) => { if (pushStatus()) pushStatus().textContent = message; };
@@ -210,7 +255,7 @@ function startShell(user) {
             ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
               ? `<div class="page-heading"><p class="eyebrow">PERSONAL DESKTOP</p><h1>Workspaces</h1><p class="muted">Arrange apps and tools into saved workspaces.</p></div><div id="workspace-controls" class="workspace-controls"></div><div id="workspace-editor"></div>`
-      : `<div class="page-heading home-heading"><div><h1>Home</h1></div><div class="home-actions"><div class="home-header-tools"><button type="button" data-home-search-toggle aria-label="Search applications" title="Search applications">${uiIcon("search")}</button><input type="search" data-home-search placeholder="Search applications" aria-label="Search applications" hidden><button type="button" data-home-notifications aria-label="Notification settings" title="Notification settings">${uiIcon("bell")}</button></div><button type="button" data-home-add="app">Pin app</button><button type="button" data-home-add="widget">Add widget</button></div></div><div class="home-dashboard-top"><div id="home-clock-slot" class="home-clock-slot" aria-label="Local time and date"></div><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add to Home</h2><p>Browse applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Apply a recommended live dashboard or clear the draft layout.</p><button type="button" data-home-template>Use Home template</button><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="notification-settings" class="home-element-picker" aria-labelledby="notification-settings-title"><h2 id="notification-settings-title">Notifications</h2><p class="muted">Service health stays available in the Home widget. Push notices contain no app names or account data.</p><p data-push-status role="status">Checking notification support…</p><div class="home-picker-actions"><button type="button" data-push-enable hidden>Enable push</button><button type="button" data-push-test hidden>Send test notification</button><button type="button" data-push-disable hidden>Disable this device</button><button type="button" data-push-close>Close</button></div></dialog><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
+      : `<div class="page-heading home-heading"><div><h1>Home</h1></div><div class="home-actions"><div class="home-header-tools"><button type="button" data-home-search-toggle aria-label="Search applications" title="Search applications">${uiIcon("search")}</button><input type="search" data-home-search placeholder="Search applications" aria-label="Search applications" hidden><button type="button" data-home-notifications aria-label="Notification settings" title="Notification settings">${uiIcon("bell")}</button></div></div></div><div class="home-dashboard-top"><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add element</h2><p>Browse authorized applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Clear the draft layout.</p><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="notification-settings" class="home-element-picker" aria-labelledby="notification-settings-title"><h2 id="notification-settings-title">Notifications</h2><p class="muted">Service health stays available in the Home widget. Push notices contain no app names or account data.</p><p data-push-status role="status">Checking notification support…</p><div class="home-picker-actions"><button type="button" data-push-enable hidden>Enable push</button><button type="button" data-push-test hidden>Send test notification</button><button type="button" data-push-disable hidden>Disable this device</button><button type="button" data-push-close>Close</button></div></dialog><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
     if (name === "home") {
       homeEditing = false;
       const actions = view.querySelector(".home-actions");
@@ -588,11 +633,17 @@ function startShell(user) {
     if (!sessionActive) return;
     applicationDirectory = directory;
     applicationDirectoryLoaded = true;
-    if (preferencesLoaded && Array.isArray(preferences.homeDesktop)) {
+    if (preferencesLoaded) {
       const authorizedIds = new Set(directory.map((item) => Number(item.id)));
-      const safeLayout = preferences.homeDesktop.filter((element) => element.type !== "app" || authorizedIds.has(Number(element.appId)));
-      if (safeLayout.length !== preferences.homeDesktop.length) {
-        const cleaned = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: safeLayout }) });
+      const cleanedPreferences = { ...preferences };
+      let changed = false;
+      for (const key of ["homeDesktop", "homeMobileDesktop"]) {
+        if (!Array.isArray(preferences[key])) continue;
+        cleanedPreferences[key] = preferences[key].filter((element) => element.type !== "app" || authorizedIds.has(Number(element.appId)));
+        changed ||= cleanedPreferences[key].length !== preferences[key].length;
+      }
+      if (changed) {
+        const cleaned = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(cleanedPreferences) });
         if (!sessionActive) return;
         if (cleaned.response.ok) preferences = cleaned.body;
       }
@@ -633,20 +684,6 @@ function startShell(user) {
     icon.append(image);
     return icon;
   }
-  function createDefaultHomeDesktop(directory) {
-    const layout = [
-      { id: "home-clock", type: "widget", widgetType: "clock", config: {}, x: 0, y: 0, w: 4, h: 2 },
-      { id: "home-calendar", type: "widget", widgetType: "calendar", config: {}, x: 0, y: 0, w: 7, h: 5 },
-      { id: "home-notifications", type: "widget", widgetType: "notifications", config: {}, x: 7, y: 0, w: 5, h: 5 },
-      { id: "home-rss", type: "widget", widgetType: "rss", config: {}, x: 0, y: 5, w: 4, h: 4 },
-      { id: "home-cluster", type: "widget", widgetType: "cluster", config: {}, x: 4, y: 5, w: 4, h: 4 },
-    ];
-    const firstAuthorizedApp = directory.find((app) => app.registryManaged && app.launchable !== false && app.mode === "embedded")
-      ?? directory.find((app) => app.launchable !== false && app.mode === "embedded")
-      ?? directory.find((app) => app.launchable !== false);
-    if (firstAuthorizedApp) layout.push({ id: `home-app-${firstAuthorizedApp.id}`, type: "app", appId: Number(firstAuthorizedApp.id), x: 8, y: 5, w: 4, h: 4 });
-    return layout;
-  }
   async function ensureHomeDesktop() {
     if (!preferencesLoaded || !applicationDirectoryLoaded || !document.querySelector("#home-desktop-elements")) return;
     if (homeDesktopLoaded) {
@@ -670,7 +707,7 @@ function startShell(user) {
       }
     }
     if (!Array.isArray(preferences.homeDesktop)) {
-      const layout = createDefaultHomeDesktop(applicationDirectory);
+      const layout = [{ id: "home-clock", type: "widget", widgetType: "clock", config: {}, x: 0, y: 0, w: 6, h: 3 }];
       const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: layout }) });
       if (result.response.ok) preferences = result.body;
       else {
@@ -682,8 +719,8 @@ function startShell(user) {
     renderHomeDesktop();
   }
   async function saveHomeDesktop(layout) {
-    if (homeEditing) { homeDraft = layout; renderHomeDesktop(); return true; }
-    const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: layout }) });
+    if (homeEditing) { homeDraft = { ...homeDraft, [homeDraft.editLayoutKey]: layout }; renderHomeDesktop(); return true; }
+    const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, [homeLayoutKey()]: layout }) });
     const feedback = document.querySelector("#home-desktop-feedback");
     if (!result.response.ok) {
       if (feedback) feedback.textContent = result.body.error || "Home desktop could not be saved.";
@@ -737,11 +774,12 @@ function startShell(user) {
       button.append(icon, name); button.title = homeEditing ? `Add ${item.name} to Home` : `Open ${item.name}`;
       button.addEventListener("click", async () => {
         if (!homeEditing) return openApp(item);
-        const layout = [...(homeDraft ?? preferences.homeDesktop ?? [])];
+        const layout = structuredClone(homeDraftLayout());
         const existing = layout.find((element) => element.type === "app" && Number(element.appId) === Number(item.id));
         if (existing) { document.querySelector(`[data-home-element="${CSS.escape(existing.id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
-        const index = layout.length;
-        layout.push({ id: `home-app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId: Number(item.id), x: (index % 2) * 6, y: 5 + Math.floor(index / 2) * 4, w: 6, h: 4 });
+        const position = findCanvasPosition(layout, 6, 4);
+        if (!position) { document.querySelector("#home-desktop-feedback").textContent = "The Home canvas is full. Remove an element or make room first."; return; }
+        layout.push({ id: `home-app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId: Number(item.id), ...position });
         await saveHomeDesktop(layout);
       });
       target.append(button);
@@ -750,79 +788,34 @@ function startShell(user) {
   function renderHomeDesktop() {
     const target = document.querySelector("#home-desktop-elements");
     if (!target) return;
-    const clockTarget = document.querySelector("#home-clock-slot");
-    const layout = Array.isArray(homeEditing ? homeDraft : preferences.homeDesktop) ? (homeEditing ? homeDraft : preferences.homeDesktop) : [];
+    const activeLayout = homeEditing ? homeDraftLayout() : savedHomeLayout();
+    const layout = Array.isArray(activeLayout) ? activeLayout : [];
     target.replaceChildren();
-    clockTarget?.replaceChildren();
     if (!layout.length) {
-      const empty = document.createElement("p"); empty.className = "home-desktop-empty"; empty.textContent = "Your desktop is empty. Pin an app or add a widget to get started."; target.append(empty);
+      const empty = document.createElement("p"); empty.className = "home-desktop-empty"; empty.textContent = "Your Home workspace is empty. Choose + Add element while editing to get started."; target.append(empty);
       return;
     }
     layout.forEach((element, index) => {
-      const pane = document.createElement("article"); pane.className = `workspace-pane home-desktop-pane${element.type === "app" ? " home-embedded-app" : ""}`;
-      const homeClock = element.type === "widget" && element.widgetType === "clock" && clockTarget;
-      pane.classList.toggle("home-top-clock", Boolean(homeClock));
-      pane.classList.toggle("editing", homeEditing);
-      pane.dataset.homeElement = element.id;
-      if (homeEditing) { pane.draggable = true; pane.tabIndex = 0; pane.dataset.homeIndex = String(index); }
-      pane.style.gridColumn = `${element.x + 1} / span ${element.w}`;
-      pane.style.gridRow = `${element.y + 1} / span ${element.h}`;
       const appItem = element.type === "app" ? applicationDirectory.find((item) => Number(item.id) === element.appId) : null;
       if (element.type === "app" && !appItem) return;
       const label = element.type === "app" ? appItem?.name ?? "App unavailable" : ({ clock: "Clock", notifications: "Service notifications", rss: "RSS", calendar: "Calendar", grafana: "Grafana panel", cluster: "Cluster status" }[element.widgetType] ?? "Widget");
-      pane.classList.toggle("minimized", element.minimized === true);
-      pane.classList.toggle("maximized", element.maximized === true);
-      pane.innerHTML = `<header><strong></strong>${homeEditing ? `<div class="pane-tools"><button type="button" data-home-action="up" aria-label="Move earlier">↑</button><button type="button" data-home-action="down" aria-label="Move later">↓</button><button type="button" data-home-action="smaller" aria-label="Make smaller">−</button><button type="button" data-home-action="larger" aria-label="Make larger">+</button><button type="button" data-home-action="half" aria-label="Half screen">½</button><button type="button" data-home-action="maximize" aria-label="${element.maximized ? "Restore pane" : "Fill page"}">${element.maximized ? "↙" : "□"}</button>${element.type === "widget" ? `<button type="button" data-home-action="configure" aria-label="Configure ${label}">⚙</button>` : ""}<button type="button" data-home-action="remove" aria-label="Remove element">×</button></div>` : ""}</header><div class="pane-content"></div>`;
-      if (homeEditing && !homeClock) {
-        const handle = document.createElement("button"); handle.type = "button"; handle.className = "pane-resize-handle"; handle.setAttribute("aria-label", `Resize ${label}`); handle.title = "Drag to resize"; handle.textContent = "◢"; pane.append(handle);
-        handle.addEventListener("pointerdown", (event) => {
-          event.preventDefault(); event.stopPropagation(); const wasDraggable = pane.draggable; pane.draggable = false; handle.setPointerCapture(event.pointerId);
-          const grid = target.getBoundingClientRect(); const styles = getComputedStyle(target); const gap = Number.parseFloat(styles.columnGap) || 0; const rowGap = Number.parseFloat(styles.rowGap) || 0;
-          const columnStep = (grid.width - gap * 11) / 12 + gap; const rowStep = (Number.parseFloat(styles.gridAutoRows) || 70) + rowGap;
-          const startX = event.clientX; const startY = event.clientY; const startW = element.w; const startH = element.h;
-          const move = (next) => { element.w = Math.max(1, Math.min(12 - element.x, startW + Math.round((next.clientX - startX) / columnStep))); element.h = Math.max(1, Math.min(48 - element.y, startH + Math.round((next.clientY - startY) / rowStep))); pane.style.gridColumn = `${element.x + 1} / span ${element.w}`; pane.style.gridRow = `${element.y + 1} / span ${element.h}`; };
-          const end = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); pane.draggable = wasDraggable; const feedback = document.querySelector("#home-desktop-feedback"); if (feedback) feedback.textContent = "Size changed in the draft. Save layout to keep it."; };
-          handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
-        });
-      }
-      pane.querySelector("header strong").textContent = label;
-      pane.querySelectorAll("[data-home-action]").forEach((button) => {
-        button.dataset.index = String(index);
-        button.addEventListener("click", async () => {
-          if (button.dataset.homeAction === "configure") { openHomeWidgetConfig(index, element); return; }
-          const updated = structuredClone(homeDraft ?? preferences.homeDesktop ?? []);
-          if (button.dataset.homeAction === "remove") updated.splice(index, 1);
-          if (button.dataset.homeAction === "up" && index > 0) swapHomePositions(updated, index, index - 1);
-          if (button.dataset.homeAction === "down" && index < updated.length - 1) swapHomePositions(updated, index, index + 1);
-          if (button.dataset.homeAction === "smaller") { updated[index].w = Math.max(1, updated[index].w - 1); updated[index].h = Math.max(1, updated[index].h - 1); }
-          if (button.dataset.homeAction === "larger") { updated[index].w = Math.min(12 - updated[index].x, updated[index].w + 1); updated[index].h = Math.min(48 - updated[index].y, updated[index].h + 1); }
-          if (button.dataset.homeAction === "half") { updated[index].x = updated[index].x < 6 ? 0 : 6; updated[index].w = 6; updated[index].h = Math.max(8, updated[index].h); updated[index].maximized = false; }
-          if (button.dataset.homeAction === "maximize") updated[index].maximized = !updated[index].maximized;
+      const layoutSource = homeDraftLayout;
+      const pane = renderCanvasPane(element, index, {
+        directory: applicationDirectory, grid: target, editing: homeEditing, indexAttribute: "homeIndex", getLayout: layoutSource,
+        commit: saveHomeDesktop, label, className: `home-desktop-pane${element.type === "app" ? " home-embedded-app" : ""}`, rowHeight: 70,
+        onAction: async (action, itemIndex, item) => {
+          if (action === "configure") { openHomeWidgetConfig(itemIndex, item); return; }
+          const updated = applyCanvasAction(layoutSource(), itemIndex, action);
           await saveHomeDesktop(updated);
-        });
+        },
+        renderContent: (content, item) => {
+          if (item.type === "app" && appItem) renderAppContent(item, content, appItem, `home:${item.id}`);
+          else if (item.type === "app") { const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "This app is no longer available to your account."; content.append(unavailable); }
+          else renderWidgetContent(item, content, applicationDirectory);
+        },
       });
-      if (element.maximized) { pane.style.gridColumn = "1 / -1"; pane.style.gridRow = "1 / span 4"; }
-      const content = pane.querySelector(".pane-content");
-      if (element.type === "app" && appItem) {
-          if (appItem.mode !== "embedded") {
-            content.append(externalAppFallback(appItem));
-            const frameKey = `home:${element.id}`;
-            workspaceFrames.get(frameKey)?.remove(); workspaceFrames.delete(frameKey);
-          } else {
-          const frameKey = `home:${element.id}`;
-          let frame = workspaceFrames.get(frameKey);
-          if (frame && frame.dataset.appId !== String(appItem.id)) { frame.remove(); workspaceFrames.delete(frameKey); frame = null; }
-          if (!frame) {
-            frame = document.createElement("iframe"); frame.src = `/api/apps/${appItem.id}/frame`; frame.title = appItem.name; frame.loading = "eager"; frame.referrerPolicy = "no-referrer"; frame.dataset.workspaceFrame = frameKey; frame.dataset.appId = String(appItem.id);
-            workspaceFrames.set(frameKey, frame);
-          }
-          content.append(frame);
-          }
-      } else if (element.type === "app") {
-        const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "This app is no longer available to your account."; content.append(unavailable);
-      } else renderWidgetContent(element, content, applicationDirectory);
-      if (homeClock) clockTarget.append(pane);
-      else target.append(pane);
+      pane.dataset.homeElement = element.id;
+      target.append(pane);
     });
   }
   function renderWidgetContent(element, content, directory) {
@@ -927,22 +920,116 @@ function startShell(user) {
   function swapHomePositions(layout, firstIndex, secondIndex) {
     const first = layout[firstIndex]; const second = layout[secondIndex];
     for (const key of ["x", "y", "w", "h"]) [first[key], second[key]] = [second[key], first[key]];
+    [layout[firstIndex], layout[secondIndex]] = [layout[secondIndex], layout[firstIndex]];
+  }
+  function bindTouchReorder(pane, index, indexAttribute, getLayout, commit) {
+    const header = pane.querySelector(":scope > header");
+    if (!header) return;
+    header.style.touchAction = "none";
+    header.addEventListener("pointerdown", (start) => {
+      if (start.pointerType === "mouse" || start.button !== 0 || start.target.closest("button,a,input,select")) return;
+      start.preventDefault();
+      try { header.setPointerCapture(start.pointerId); } catch {}
+      let targetIndex = index;
+      const move = (event) => {
+        const hovered = document.elementFromPoint(event.clientX, event.clientY)?.closest(".workspace-pane");
+        if (!hovered || hovered.parentElement !== pane.parentElement) return;
+        const nextIndex = Number(hovered.dataset[indexAttribute]);
+        if (Number.isInteger(nextIndex) && nextIndex >= 0 && nextIndex !== index) targetIndex = nextIndex;
+      };
+      const finish = async (event) => {
+        header.removeEventListener("pointermove", move);
+        header.removeEventListener("pointerup", finish);
+        header.removeEventListener("pointercancel", finish);
+        if (event.type === "pointercancel" || targetIndex === index) return;
+        const layout = structuredClone(getLayout());
+        if (!layout[index] || !layout[targetIndex]) return;
+        swapHomePositions(layout, index, targetIndex);
+        await commit(layout);
+      };
+      header.addEventListener("pointermove", move);
+      header.addEventListener("pointerup", finish);
+      header.addEventListener("pointercancel", finish);
+    });
+  }
+  function applyCanvasAction(layout, index, action, maxRows = 48) {
+    const updated = structuredClone(layout);
+    const current = updated[index];
+    if (!current) return updated;
+    if (action === "remove") updated.splice(index, 1);
+    if (action === "up" && index > 0) swapHomePositions(updated, index, index - 1);
+    if (action === "down" && index < updated.length - 1) swapHomePositions(updated, index, index + 1);
+    if (action === "smaller") { current.w = Math.max(1, current.w - 1); current.h = Math.max(1, current.h - 1); }
+    if (action === "larger") { current.w = Math.min(12 - current.x, current.w + 1); current.h = Math.min(maxRows - current.y, current.h + 1); }
+    if (action === "half") { current.x = current.x < 6 ? 0 : 6; current.w = 6; current.h = Math.max(8, current.h); }
+    if (action === "title-bar") current.showTitleBar = current.showTitleBar === false;
+    return updated;
+  }
+  function renderCanvasPane(element, index, options) {
+    const { grid, editing, indexAttribute, getLayout, commit, onAction, renderContent, label, fullscreen = false, allowFullscreen = false, className = "", maxRows = 48, rowHeight = 115 } = options;
+    const pane = document.createElement("article");
+    pane.className = `workspace-pane${element.type === "app" ? " app-pane" : ""}${editing ? " editing" : ""}${fullscreen ? " maximized" : ""}${!editing && element.showTitleBar === false && !fullscreen ? " no-title-bar" : ""}${className ? ` ${className}` : ""}`;
+    pane.draggable = editing;
+    pane.dataset[indexAttribute] = String(index);
+    pane.style.gridColumn = fullscreen ? "1 / -1" : `${element.x + 1} / span ${element.w}`;
+    pane.style.gridRow = fullscreen ? "1 / span 4" : `${element.y + 1} / span ${element.h}`;
+    const showHeader = editing || element.showTitleBar !== false || fullscreen;
+    const header = showHeader ? `<header><strong></strong>${editing ? `<div class="pane-tools"><button type="button" data-canvas-action="up" aria-label="Move earlier">↑</button><button type="button" data-canvas-action="down" aria-label="Move later">↓</button><button type="button" data-canvas-action="smaller" aria-label="Make smaller">−</button><button type="button" data-canvas-action="larger" aria-label="Make larger">+</button><button type="button" data-canvas-action="half" aria-label="Half screen">½</button><button type="button" data-canvas-action="title-bar" aria-pressed="${element.showTitleBar !== false}" aria-label="${element.showTitleBar === false ? "Show title bar" : "Hide title bar"}">▤</button>${element.type === "widget" ? `<button type="button" data-canvas-action="configure" aria-label="Configure ${label}">⚙</button>` : ""}<button type="button" data-canvas-action="remove" aria-label="Remove element">×</button></div>` : allowFullscreen ? `<div class="pane-tools"><button type="button" data-canvas-action="fullscreen" aria-label="${fullscreen ? "Restore pane" : "Open full screen"}" title="${fullscreen ? "Restore pane" : "Open full screen"}">${fullscreen ? "↙" : "□"}</button></div>` : ""}</header>` : allowFullscreen ? `<header class="pane-control-only"><div class="pane-tools"><button type="button" data-canvas-action="fullscreen" aria-label="Open full screen" title="Open full screen">□</button></div></header>` : "";
+    pane.innerHTML = `${header}<div class="pane-content"></div>`;
+    const title = pane.querySelector("header strong");
+    if (title) title.textContent = label;
+    const content = pane.querySelector(".pane-content");
+    if (editing) {
+      bindTouchReorder(pane, index, indexAttribute, getLayout, commit);
+      const handle = document.createElement("button");
+      handle.type = "button"; handle.className = "pane-resize-handle"; handle.setAttribute("aria-label", `Resize ${label}`); handle.title = "Drag to resize"; handle.textContent = "◢";
+      pane.append(handle);
+      handle.addEventListener("pointerdown", (event) => {
+        event.preventDefault(); event.stopPropagation(); pane.draggable = false; handle.setPointerCapture(event.pointerId);
+        const bounds = grid.getBoundingClientRect(); const styles = getComputedStyle(grid); const gap = Number.parseFloat(styles.columnGap) || 0; const rowGap = Number.parseFloat(styles.rowGap) || 0;
+        const columnStep = (bounds.width - gap * 11) / 12 + gap; const rowStep = (Number.parseFloat(styles.gridAutoRows) || rowHeight) + rowGap;
+        const startX = event.clientX; const startY = event.clientY; const startW = element.w; const startH = element.h;
+        const move = (next) => { element.w = Math.max(1, Math.min(12 - element.x, startW + Math.round((next.clientX - startX) / columnStep))); element.h = Math.max(1, Math.min(maxRows - element.y, startH + Math.round((next.clientY - startY) / rowStep))); pane.style.gridColumn = `${element.x + 1} / span ${element.w}`; pane.style.gridRow = `${element.y + 1} / span ${element.h}`; };
+        const end = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); pane.draggable = true; };
+        handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
+      });
+    }
+    pane.querySelectorAll("[data-canvas-action]").forEach((button) => button.addEventListener("click", () => onAction(button.dataset.canvasAction, index, element, content)));
+    renderContent(content, element);
+    return pane;
+  }
+  function renderAppContent(element, content, appItem, frameKey) {
+    if (appItem.mode !== "embedded") {
+      content.append(externalAppFallback(appItem));
+      workspaceFrames.get(frameKey)?.remove(); workspaceFrames.delete(frameKey);
+      return;
+    }
+    let frame = workspaceFrames.get(frameKey);
+    if (frame && frame.dataset.appId !== String(appItem.id)) { frame.remove(); workspaceFrames.delete(frameKey); frame = null; }
+    if (!frame) {
+      frame = document.createElement("iframe"); frame.src = `/api/apps/${appItem.id}/frame`; frame.title = appItem.name; frame.loading = "eager"; frame.referrerPolicy = "no-referrer"; frame.dataset.workspaceFrame = frameKey; frame.dataset.appId = String(appItem.id);
+      workspaceFrames.set(frameKey, frame);
+    }
+    content.append(frame);
   }
   function addHomeElement(type, { appId, widgetType, config = {} } = {}) {
-    const layout = structuredClone(homeDraft ?? preferences.homeDesktop ?? []);
+    const layout = structuredClone(homeDraftLayout());
     if (type === "app" && layout.some((element) => element.type === "app" && Number(element.appId) === Number(appId))) {
       document.querySelector("#home-desktop-feedback").textContent = "That app is already on Home.";
       return;
     }
-    const y = layout.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0);
-    if (y + 3 > 48 || layout.length >= 16) {
+    if (layout.length >= 16) {
       document.querySelector("#home-desktop-feedback").textContent = "The Home canvas is full. Remove an element or make room first.";
       return;
     }
     const suffix = crypto.randomUUID().slice(0, 8);
+    const width = type === "app" ? 6 : widgetType === "calendar" ? 8 : 6;
+    const height = type === "widget" && widgetType === "calendar" ? 5 : 4;
+    const position = findCanvasPosition(layout, width, height);
+    if (!position) { document.querySelector("#home-desktop-feedback").textContent = "The Home canvas is full. Remove an element or make room first."; return; }
     const element = type === "app"
-      ? { id: `home-app-${suffix}`, type, appId: Number(appId), x: 0, y, w: 6, h: 3 }
-      : { id: `home-widget-${suffix}`, type: "widget", widgetType, config, x: 0, y, w: widgetType === "calendar" ? 7 : 6, h: 3 };
+      ? { id: `home-app-${suffix}`, type, appId: Number(appId), ...position }
+      : { id: `home-widget-${suffix}`, type: "widget", widgetType, config, ...position };
     saveHomeDesktop([...layout, element]);
   }
   function renderHomeInspector() {
@@ -1143,13 +1230,16 @@ function startShell(user) {
       const editing = editHome.getAttribute("aria-pressed") !== "true";
       editHome.setAttribute("aria-pressed", String(editing));
       homeEditing = editing;
-      homeDraft = editing ? structuredClone(preferences.homeDesktop ?? []) : null;
+      if (editing) homeEditingLayoutKey = homeLayoutKey();
+      homeDraft = editing ? { editLayoutKey: homeEditingLayoutKey, [homeEditingLayoutKey]: structuredClone(savedHomeLayout(homeEditingLayoutKey)) } : null;
       editHome.textContent = editing ? "Cancel edits" : "Edit workspace";
       editHome.closest(".home-actions")?.classList.toggle("editing", editing);
       view.querySelector("[data-home-save]")?.remove();
+      if (!editing) view.querySelector("[data-home-add-element]")?.remove();
       const inspector = view.querySelector("#home-inspector");
       inspector.hidden = !editing;
       if (editing) {
+        const addElement = document.createElement("button"); addElement.type = "button"; addElement.dataset.homeAddElement = ""; addElement.textContent = "+ Add element"; editHome.after(addElement);
         const save = document.createElement("button"); save.type = "button"; save.dataset.homeSave = ""; save.textContent = "Save layout"; editHome.after(save);
         homeInspectorCategory = "all";
         view.querySelector("[data-inspector-tab=elements]").click();
@@ -1159,19 +1249,15 @@ function startShell(user) {
       return;
     }
     if (event.target.closest("[data-home-save]")) {
-      const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, homeDesktop: homeDraft ?? [] }) });
+      const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, [homeEditingLayoutKey]: homeDraft?.[homeDraft.editLayoutKey] ?? [] }) });
       if (!result.response.ok) { const feedback = document.querySelector("#home-desktop-feedback"); if (feedback) feedback.textContent = result.body.error || "Home desktop could not be saved."; return; }
       preferences = result.body; homeDraft = null; homeEditing = false;
       view.querySelector("[data-home-edit]").setAttribute("aria-pressed", "false"); view.querySelector("[data-home-edit]").textContent = "Edit workspace"; view.querySelector("[data-home-save]")?.remove();
+      view.querySelector("[data-home-add-element]")?.remove();
       view.querySelector("#home-inspector").hidden = true;
       view.querySelector(".home-actions")?.classList.remove("editing"); renderHomeDesktop(); return;
     }
-    if (event.target.closest("[data-home-template]")) {
-      homeDraft = createDefaultHomeDesktop(applicationDirectory);
-      renderHomeDesktop();
-      return;
-    }
-    if (event.target.closest("[data-home-empty]")) { homeDraft = []; renderHomeDesktop(); return; }
+    if (event.target.closest("[data-home-empty]")) { homeDraft = { ...homeDraft, [homeDraft.editLayoutKey]: [] }; renderHomeDesktop(); return; }
     const inspectorTab = event.target.closest("[data-inspector-tab]");
     if (inspectorTab) {
       const elements = view.querySelector("#home-inspector-elements"); const layout = view.querySelector("#home-inspector-layout");
@@ -1179,6 +1265,10 @@ function startShell(user) {
       view.querySelectorAll("[data-inspector-tab]").forEach((button) => button.setAttribute("aria-selected", String(button === inspectorTab)));
       elements.hidden = !isElements; layout.hidden = isElements; view.querySelector(".home-inspector-search").hidden = !isElements;
       return;
+    }
+    if (event.target.closest("[data-home-add-element]")) {
+      const inspector = view.querySelector("#home-inspector"); inspector.hidden = false;
+      view.querySelector("#home-inspector-search")?.focus(); return;
     }
     const homeAdd = event.target.closest("[data-home-add]");
     if (homeAdd) return openHomePicker(homeAdd.dataset.homeAdd);
@@ -1188,7 +1278,7 @@ function startShell(user) {
     const kind = action.dataset.workspaceAction;
     if (kind === "new") await createWorkspace();
     if (kind === "folder") await createWorkspaceFolder();
-    if (kind === "open") { selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === action.dataset.id); workspaceEditing = false; render("workspaces"); }
+    if (kind === "open") { selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === action.dataset.id); workspaceEditing = false; workspaceFullscreenElementId = null; render("workspaces"); }
   });
   document.querySelector("#view").addEventListener("input", (event) => {
     if (!event.target.matches("[data-home-search]")) return;
@@ -1241,7 +1331,7 @@ function startShell(user) {
     const index = Number(target?.dataset.homeIndex);
     if (!homeEditing || !target || !Number.isInteger(draggedHomeIndex) || draggedHomeIndex < 0 || draggedHomeIndex === index) return;
     event.preventDefault();
-    const layout = structuredClone(homeDraft ?? preferences.homeDesktop ?? []);
+    const layout = structuredClone(homeDraftLayout());
     swapHomePositions(layout, draggedHomeIndex, index);
     await saveHomeDesktop(layout);
   });
@@ -1249,7 +1339,7 @@ function startShell(user) {
     if (event.target.id !== "home-element-form") return;
     event.preventDefault();
     const form = event.target;
-    const layout = [...(homeDraft ?? preferences.homeDesktop ?? [])];
+    const layout = structuredClone(homeDraftLayout());
     let element;
     let config = {};
     if (homePickerKind === "app") {
@@ -1273,7 +1363,7 @@ function startShell(user) {
       return;
     }
     const index = layout.length;
-    element.x = 0; element.y = layout.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0); element.w = 6; element.h = 3;
+    element.x = 0; element.y = layout.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0); element.w = usesMobileLayout() ? 12 : 6; element.h = 3;
     if (element.y + element.h > 48) { document.querySelector("#home-desktop-feedback").textContent = "The Home canvas is full. Remove an element or make room first."; return; }
     if (await saveHomeDesktop([...layout, element])) document.querySelector("#home-element-picker").close();
   });
@@ -1302,10 +1392,10 @@ function startShell(user) {
     const result = await request("/api/workspaces");
     if (!sessionActive || !result.response.ok || sequence !== workspaceLoadSequence) return;
     workspaceState = result.body;
-    const liveFrameKeys = new Set(workspaceState.workspaces.flatMap((workspace) => workspace.layout
+    const liveFrameKeys = new Set(workspaceState.workspaces.flatMap((workspace) => [...(workspace.layout ?? []), ...(workspace.mobileLayout ?? [])]
       .filter((element) => element.type === "app")
       .map((element) => `${workspace.id}:${element.id}`)));
-    for (const element of preferences.homeDesktop ?? []) if (element.type === "app") liveFrameKeys.add(`home:${element.id}`);
+    for (const key of ["homeDesktop", "homeMobileDesktop"]) for (const element of preferences[key] ?? []) if (element.type === "app") liveFrameKeys.add(`home:${element.id}`);
     for (const [key, frame] of workspaceFrames) {
       if (liveFrameKeys.has(key)) continue;
       frame.remove();
@@ -1324,7 +1414,7 @@ function startShell(user) {
         card.innerHTML = `<strong></strong><span></span><small></small>`;
         card.querySelector("strong").textContent = workspace.name;
         card.querySelector("span").textContent = workspaceState.groups.find((group) => group.id === workspace.groupId)?.name ?? "Unfiled";
-        card.querySelector("small").textContent = `${workspace.layout.length} items`;
+        card.querySelector("small").textContent = `${currentWorkspaceLayout(workspace).length} items`;
         return card;
       }));
       if (!workspaceState.workspaces.length) cards.innerHTML = '<p class="muted">Create a workspace to arrange apps and widgets.</p>';
@@ -1379,7 +1469,7 @@ function startShell(user) {
       const created = result.body;
       await loadWorkspaces();
       selectedWorkspace = workspaceState.workspaces.find((workspace) => String(workspace.id) === String(created.id)) ?? created;
-      workspaceDraft = structuredClone(selectedWorkspace);
+      workspaceDraft = { ...structuredClone(selectedWorkspace), editLayoutKey: workspaceLayoutKey(selectedWorkspace, true) };
       workspaceEditing = true;
       dialog.close();
       render("workspaces");
@@ -1392,11 +1482,31 @@ function startShell(user) {
   }
 
   async function createWorkspaceFolder() {
-    const name = window.prompt("Folder name");
-    if (!name?.trim()) return;
-    const result = await request("/api/workspaces/groups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
-    if (!result.response.ok) return window.alert(result.body.error || "Could not create folder.");
-    await loadWorkspaces();
+    workspaceActionDialog({ title: "New folder", submit: "Create folder", field: "Folder name", run: async (name) => {
+      const result = await request("/api/workspaces/groups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
+      if (!result.response.ok) return result.body.error || "Could not create folder.";
+      await loadWorkspaces(); return true;
+    } });
+  }
+
+  function workspaceActionDialog({ title, submit, field, value = "", run }) {
+    const dialog = document.createElement("dialog"); dialog.className = "workspace-picker";
+    dialog.innerHTML = `<form><h2></h2>${field ? `<label></label>` : ""}<div class="workspace-picker-actions"><button type="button" data-cancel>Cancel</button><button type="submit"></button></div><p class="muted" role="status"></p></form>`;
+    dialog.querySelector("h2").textContent = title;
+    if (field) { const label = dialog.querySelector("label"); label.append(document.createTextNode(field)); const input = document.createElement("input"); input.name = "name"; input.maxLength = 64; input.required = true; input.value = value; label.append(input); }
+    dialog.querySelector('[type="submit"]').textContent = submit;
+    document.body.append(dialog);
+    dialog.querySelector("[data-cancel]").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.querySelector("form").addEventListener("submit", async (event) => {
+      event.preventDefault(); const name = field ? String(new FormData(event.currentTarget).get("name") ?? "").trim() : "";
+      if (field && !name) return;
+      const result = await run(name);
+      if (result !== true) { dialog.querySelector('[role="status"]').textContent = typeof result === "string" ? result : "The change could not be saved."; return; }
+      dialog.close();
+    });
+    dialog.showModal(); dialog.querySelector("input")?.focus();
+    return dialog;
   }
 
   function renderWorkspaceEditor(controls, editor) {
@@ -1404,7 +1514,7 @@ function startShell(user) {
     controls.replaceChildren(); editor.replaceChildren();
     const selector = document.createElement("select"); selector.setAttribute("aria-label", "Selected workspace");
     workspaceState.workspaces.forEach((workspace) => selector.add(new Option(workspace.name, workspace.id, false, selectedWorkspace?.id === workspace.id)));
-    selector.addEventListener("change", () => { selectedWorkspace = workspaceState.workspaces.find((workspace) => String(workspace.id) === selector.value); renderWorkspace("workspaces"); });
+    selector.addEventListener("change", () => { selectedWorkspace = workspaceState.workspaces.find((workspace) => String(workspace.id) === selector.value); workspaceFullscreenElementId = null; renderWorkspace("workspaces"); });
     controls.append(selector);
     if (selectedWorkspace) {
       const folderSelect = document.createElement("select"); folderSelect.setAttribute("aria-label", "Workspace folder"); folderSelect.add(new Option("Unfiled", ""));
@@ -1427,9 +1537,9 @@ function startShell(user) {
       workspaceState.groups.forEach((group) => {
         const row = document.createElement("div"); row.className = "folder-row";
         const label = document.createElement("strong"); label.textContent = group.name;
-        const subfolder = document.createElement("button"); subfolder.type = "button"; subfolder.textContent = "Add subfolder"; subfolder.addEventListener("click", async () => { const name = window.prompt("Subfolder name"); if (!name?.trim()) return; const result = await request("/api/workspaces/groups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, parentId: group.id }) }); if (!result.response.ok) window.alert(result.body.error || "Could not create subfolder."); await loadWorkspaces(); });
-        const rename = document.createElement("button"); rename.type = "button"; rename.textContent = "Rename"; rename.addEventListener("click", async () => { const name = window.prompt("Folder name", group.name); if (!name?.trim()) return; await request(`/api/workspaces/groups/${group.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }); await loadWorkspaces(); });
-        const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Delete folder"; remove.addEventListener("click", async () => { if (!window.confirm(`Delete folder ${group.name}? Workspaces will be unfiled.`)) return; await request(`/api/workspaces/groups/${group.id}`, { method: "DELETE" }); await loadWorkspaces(); });
+        const subfolder = document.createElement("button"); subfolder.type = "button"; subfolder.textContent = "Add subfolder"; subfolder.addEventListener("click", () => workspaceActionDialog({ title: `Add subfolder to ${group.name}`, submit: "Create folder", field: "Folder name", run: async (name) => { const result = await request("/api/workspaces/groups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, parentId: group.id }) }); if (!result.response.ok) return result.body.error || "Could not create subfolder."; await loadWorkspaces(); return true; } }));
+        const rename = document.createElement("button"); rename.type = "button"; rename.textContent = "Rename"; rename.addEventListener("click", () => workspaceActionDialog({ title: "Rename folder", submit: "Save", field: "Folder name", value: group.name, run: async (name) => { const result = await request(`/api/workspaces/groups/${group.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }); if (!result.response.ok) return result.body.error || "Could not rename folder."; await loadWorkspaces(); return true; } }));
+        const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Delete folder"; remove.addEventListener("click", () => workspaceActionDialog({ title: `Delete ${group.name}? Workspaces will be unfiled.`, submit: "Delete folder", run: async () => { const result = await request(`/api/workspaces/groups/${group.id}`, { method: "DELETE" }); if (!result.response.ok) return result.body.error || "Could not delete folder."; await loadWorkspaces(); return true; } }));
         const move = (delta) => async () => { const peers = workspaceState.groups.filter((item) => item.parentId === group.parentId).sort((a, b) => a.sortOrder - b.sortOrder); const index = peers.findIndex((item) => item.id === group.id); const other = peers[index + delta]; if (!other) return; await request(`/api/workspaces/groups/${group.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: group.name, parentId: group.parentId, sortOrder: other.sortOrder }) }); await request(`/api/workspaces/groups/${other.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: other.name, parentId: other.parentId, sortOrder: group.sortOrder }) }); await loadWorkspaces(); };
         const earlier = document.createElement("button"); earlier.type = "button"; earlier.textContent = "Move up"; earlier.setAttribute("aria-label", `Move ${group.name} earlier`); earlier.addEventListener("click", move(-1));
         const later = document.createElement("button"); later.type = "button"; later.textContent = "Move down"; later.setAttribute("aria-label", `Move ${group.name} later`); later.addEventListener("click", move(1));
@@ -1441,7 +1551,7 @@ function startShell(user) {
     }
   }
 
-  function openWorkspacePicker(kind, directory) {
+  function openWorkspacePicker(kind, directory, existingIndex = null, existingElement = null) {
     const dialog = document.querySelector("#workspace-picker");
     const form = dialog.querySelector("form");
     const list = dialog.querySelector(".workspace-picker-list");
@@ -1456,9 +1566,10 @@ function startShell(user) {
           ["calendar", "Calendar", "Month view and agenda"], ["rss", "RSS feed", "Live feed from an HTTPS URL"],
           ["grafana", "Grafana panel", "Approved Grafana panel from an HTTPS URL"], ["cluster", "Cluster status", "Live HaNix node and service status"],
         ].map(([type, name, detail]) => ({ type: "widget", id: type, name, detail }));
-    let selected = null;
+    let selected = existingElement ? choices.find((choice) => choice.type === "widget" && choice.id === existingElement.widgetType) ?? null : null;
     dialog.dataset.kind = kind;
-    dialog.querySelector("h2").textContent = kind === "app" ? "Add an application" : "Add a widget";
+    dialog.querySelector("h2").textContent = existingElement ? "Configure widget" : kind === "app" ? "Add an application" : "Add a widget";
+    dialog.querySelector("[type=submit]").textContent = existingElement ? "Save changes" : "Add to workspace";
     dialog.querySelector(".workspace-picker-search").firstChild.textContent = kind === "app" ? "Find an app" : "Find a widget";
     urlField.hidden = true;
     urlInput.required = false;
@@ -1478,13 +1589,19 @@ function startShell(user) {
       button.addEventListener("click", () => {
         selected = choice;
         list.querySelectorAll(".workspace-picker-item").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
-        const needsUrl = choice.type === "widget" && ["rss", "grafana"].includes(choice.id);
+        const needsUrl = choice.type === "widget" && ["rss", "calendar", "grafana"].includes(choice.id);
         urlField.hidden = !needsUrl;
-        urlInput.required = needsUrl;
+        urlInput.required = choice.type === "widget" && ["rss", "grafana"].includes(choice.id);
         if (needsUrl) urlInput.focus();
         feedback.textContent = "";
       });
+      if (selected === choice) button.setAttribute("aria-pressed", "true");
       list.append(button);
+    }
+    if (existingElement) {
+      urlField.hidden = !["rss", "calendar", "grafana"].includes(existingElement.widgetType);
+      urlInput.required = ["rss", "grafana"].includes(existingElement.widgetType);
+      urlInput.value = existingElement.config?.url ?? "";
     }
     search.value = "";
     search.oninput = () => {
@@ -1499,11 +1616,24 @@ function startShell(user) {
         try { const source = new URL(urlInput.value); if (source.protocol !== "https:" || source.username || source.password) throw new Error(); config = { url: source.toString() }; }
         catch { feedback.textContent = "Enter a valid HTTPS URL without embedded credentials."; return; }
       }
-      const currentLayout = workspaceDraft?.layout ?? selectedWorkspace.layout;
-      const index = currentLayout.length;
+      if (selected.type === "widget" && selected.id === "calendar" && urlInput.value.trim()) {
+        try { const source = new URL(urlInput.value); if (source.protocol !== "https:" || source.username || source.password) throw new Error(); config = { url: source.toString() }; }
+        catch { feedback.textContent = "Enter a valid HTTPS URL without embedded credentials."; return; }
+      }
+      const currentLayout = draftWorkspaceLayout();
+      if (existingIndex !== null && existingElement) {
+        const updated = structuredClone(currentLayout);
+        if (!updated[existingIndex]) { feedback.textContent = "That widget is no longer available in this draft."; return; }
+        updated[existingIndex] = { ...updated[existingIndex], widgetType: selected.id, config };
+        dialog.close(); await saveWorkspace({ layout: updated }); return;
+      }
+      const mobile = usesMobileLayout();
+      if (currentLayout.length >= 16) { feedback.textContent = "The workspace canvas is full. Remove an element or make room first."; return; }
+      const position = findCanvasPosition(currentLayout, selected.type === "widget" && selected.id === "calendar" ? 8 : 6, selected.type === "widget" && selected.id === "calendar" ? 5 : 4, mobile);
+      if (!position) { feedback.textContent = "The workspace canvas is full. Remove an element or make room first."; return; }
       const element = selected.type === "app"
-        ? { id: `app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId: selected.id, x: (index % 2) * 6, y: Math.floor(index / 2) * 4, w: 6, h: 4 }
-        : { id: `widget-${crypto.randomUUID().slice(0, 8)}`, type: "widget", widgetType: selected.id, config, x: (index % 2) * 6, y: Math.floor(index / 2) * 4, w: 6, h: 4 };
+        ? { id: `app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId: selected.id, ...position }
+        : { id: `widget-${crypto.randomUUID().slice(0, 8)}`, type: "widget", widgetType: selected.id, config, ...position };
       dialog.close();
       await saveWorkspace({ layout: [...currentLayout, element] });
     };
@@ -1515,21 +1645,26 @@ function startShell(user) {
   async function renderWorkspace(viewName) {
     const target = document.querySelector("#workspace-editor");
     if (!target || !selectedWorkspace) return;
-    document.querySelector("#view")?.classList.toggle("workspace-app-fullscreen", !workspaceEditing && selectedWorkspace.layout.some((element) => element.maximized));
+    if (![...(selectedWorkspace.layout ?? []), ...(selectedWorkspace.mobileLayout ?? [])].some((element) => element.id === workspaceFullscreenElementId)) workspaceFullscreenElementId = null;
+    document.querySelector("#view")?.classList.toggle("workspace-app-fullscreen", !workspaceEditing && Boolean(workspaceFullscreenElementId));
     const directory = applicationDirectory.length ? applicationDirectory : (await request("/api/apps")).body.filter((item) => item.launchable !== false && !isPortalCatalogEntry(item));
     applicationDirectory = directory;
-    target.innerHTML = `<div class="workspace-edit-layout${workspaceEditing ? " editing" : ""}"><section class="workspace-main"><div class="workspace-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="workspace-title"></h2></div><div class="workspace-actions"><button id="workspace-directory" type="button">All workspaces</button><button id="workspace-edit-toggle" type="button" aria-pressed="${workspaceEditing}">${workspaceEditing ? "Cancel edits" : "Edit workspace"}</button><button id="workspace-save-layout" type="button" ${workspaceEditing ? "" : "hidden"}>Save layout</button></div></div><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p></section><aside id="workspace-inspector" class="workspace-inspector" aria-label="Workspace editor" ${workspaceEditing ? "" : "hidden"}><div class="workspace-inspector-heading"><h2>Add element</h2><p>Browse authorized apps and supported widgets for this workspace.</p></div><div class="workspace-inspector-tabs" role="tablist" aria-label="Workspace editor sections"><button type="button" role="tab" aria-selected="true" aria-controls="workspace-inspector-elements" data-workspace-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" aria-controls="workspace-inspector-layout" data-workspace-tab="layout">Layout</button></div><label class="workspace-inspector-search">Search elements<input id="workspace-inspector-search" type="search" placeholder="Search apps and widgets…" autocomplete="off"></label><section id="workspace-inspector-elements" class="workspace-inspector-panel"><button id="add-app-pane" class="workspace-library-card" type="button"><strong>Applications</strong><span>Add an authorized HaNix application</span></button><button id="add-widget-pane" class="workspace-library-card" type="button"><strong>Widgets</strong><span>Add a supported workspace widget</span></button></section><section id="workspace-inspector-layout" class="workspace-inspector-panel" hidden><p class="muted">Workspace settings</p><button id="rename-workspace" type="button">Rename workspace</button><button id="delete-workspace" class="danger" type="button">Delete workspace</button></section></aside></div><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog>`;
+    target.innerHTML = `<div class="workspace-edit-layout${workspaceEditing ? " editing" : ""}"><section class="workspace-main"><div class="workspace-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="workspace-title"></h2></div><div class="workspace-actions"><button id="workspace-directory" type="button">All workspaces</button><button id="workspace-edit-toggle" type="button" aria-pressed="${workspaceEditing}">${workspaceEditing ? "Cancel edits" : "Edit workspace"}</button><button id="workspace-add-element" type="button" ${workspaceEditing ? "" : "hidden"}>+ Add element</button><button id="workspace-save-layout" type="button" ${workspaceEditing ? "" : "hidden"}>Save layout</button></div></div><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p></section><aside id="workspace-inspector" class="workspace-inspector" aria-label="Workspace editor" ${workspaceEditing ? "" : "hidden"}><div class="workspace-inspector-heading"><h2>Add element</h2><p>Browse authorized apps and supported widgets for this workspace.</p></div><div class="workspace-inspector-tabs" role="tablist" aria-label="Workspace editor sections"><button type="button" role="tab" aria-selected="true" aria-controls="workspace-inspector-elements" data-workspace-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" aria-controls="workspace-inspector-layout" data-workspace-tab="layout">Layout</button></div><label class="workspace-inspector-search">Search elements<input id="workspace-inspector-search" type="search" placeholder="Search apps and widgets…" autocomplete="off"></label><section id="workspace-inspector-elements" class="workspace-inspector-panel"><button id="add-app-pane" class="workspace-library-card" type="button"><strong>Applications</strong><span>Add an authorized HaNix application</span></button><button id="add-widget-pane" class="workspace-library-card" type="button"><strong>Widgets</strong><span>Add a supported workspace widget</span></button></section><section id="workspace-inspector-layout" class="workspace-inspector-panel" hidden><p class="muted">Workspace settings</p><button id="rename-workspace" type="button">Rename workspace</button><button id="delete-workspace" class="danger" type="button">Delete workspace</button></section></aside></div><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog>`;
+    const actionDialog = document.createElement("dialog"); actionDialog.className = "workspace-picker"; actionDialog.innerHTML = `<form><h2></h2><label>Workspace name<input name="name" maxlength="64" required></label><div class="workspace-picker-actions"><button type="button" data-action-cancel>Cancel</button><button type="submit"></button></div><p class="muted" role="status"></p></form>`; target.append(actionDialog);
     const title = target.querySelector("#workspace-title"); title.textContent = selectedWorkspace.name;
     target.querySelector("#workspace-directory").addEventListener("click", () => {
       selectedWorkspace = null; workspaceEditing = false; workspaceDraft = null;
+      workspaceFullscreenElementId = null;
       document.querySelector("#view")?.classList.remove("workspace-canvas-page", "workspace-app-fullscreen");
       render("workspaces");
     });
     target.querySelector("#workspace-edit-toggle").addEventListener("click", () => {
       if (workspaceEditing) { workspaceDraft = null; workspaceEditing = false; }
-      else { workspaceDraft = structuredClone(selectedWorkspace); workspaceEditing = true; }
+      else { workspaceDraft = { ...structuredClone(selectedWorkspace), editLayoutKey: workspaceLayoutKey(selectedWorkspace, true) }; workspaceEditing = true; }
+      workspaceFullscreenElementId = null;
       renderWorkspace(viewName);
     });
+    target.querySelector("#workspace-add-element").addEventListener("click", () => target.querySelector("#workspace-inspector-search").focus());
     target.querySelectorAll("[data-workspace-tab]").forEach((tab) => tab.addEventListener("click", () => {
       target.querySelectorAll("[data-workspace-tab]").forEach((item) => item.setAttribute("aria-selected", String(item === tab)));
       target.querySelectorAll(".workspace-inspector-panel").forEach((panel) => { panel.hidden = panel.id !== `workspace-inspector-${tab.dataset.workspaceTab}`; });
@@ -1540,93 +1675,71 @@ function startShell(user) {
       target.querySelectorAll(".workspace-library-card").forEach((card) => { card.hidden = !card.textContent.toLocaleLowerCase().includes(query); });
     });
     target.querySelector("#workspace-save-layout").addEventListener("click", async () => {
-      const result = await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(workspaceDraft) });
+      const { editLayoutKey, ...savedDraft } = workspaceDraft;
+      const result = await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(savedDraft) });
       if (!result.response.ok) { target.querySelector("#workspace-feedback").textContent = result.body.error || "Could not save workspace."; return; }
       selectedWorkspace = result.body; workspaceDraft = null; workspaceEditing = false; await loadWorkspaces(); await renderWorkspace(viewName);
     });
     target.querySelector("#rename-workspace").addEventListener("click", async () => {
-      const name = window.prompt("Workspace name", selectedWorkspace.name); if (!name?.trim()) return;
-      await saveWorkspace({ name });
+      actionDialog.dataset.action = "rename"; actionDialog.querySelector("h2").textContent = "Rename workspace"; actionDialog.querySelector("label").hidden = false; actionDialog.querySelector('input[name="name"]').value = selectedWorkspace.name; actionDialog.querySelector("[type=submit]").textContent = "Save"; actionDialog.showModal(); actionDialog.querySelector('input[name="name"]').focus();
     });
     target.querySelector("#delete-workspace").addEventListener("click", async () => {
-      if (!window.confirm(`Delete workspace ${selectedWorkspace.name}?`)) return;
-      await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "DELETE" }); selectedWorkspace = null; await loadWorkspaces();
+      actionDialog.dataset.action = "delete"; actionDialog.querySelector("h2").textContent = `Delete ${selectedWorkspace.name}?`; actionDialog.querySelector("label").hidden = true; actionDialog.querySelector("[type=submit]").textContent = "Delete workspace"; actionDialog.showModal();
+    });
+    actionDialog.querySelector("[data-action-cancel]").addEventListener("click", () => actionDialog.close());
+    actionDialog.querySelector("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (actionDialog.dataset.action === "rename") {
+        const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
+        if (!name) return;
+        await saveWorkspace({ name }); actionDialog.close(); return;
+      }
+      const result = await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "DELETE" });
+      if (!result.response.ok) { actionDialog.querySelector("[role=status]").textContent = result.body.error || "Could not delete workspace."; return; }
+      actionDialog.close(); selectedWorkspace = null; workspaceDraft = null; workspaceEditing = false; await loadWorkspaces();
     });
     target.querySelector("#add-widget-pane").addEventListener("click", () => openWorkspacePicker("widget", directory));
     target.querySelector("#add-app-pane").addEventListener("click", () => openWorkspacePicker("app", directory));
     const elements = target.querySelector("#workspace-elements");
-    const currentLayout = workspaceDraft?.layout ?? selectedWorkspace.layout;
+    const currentLayout = draftWorkspaceLayout();
     elements.replaceChildren(...currentLayout.map((element, index) => {
-      const pane = document.createElement("article"); pane.className = `workspace-pane${element.type === "app" ? " app-pane" : ""}${element.minimized ? " minimized" : ""}${element.maximized ? " maximized" : ""}`; pane.classList.toggle("editing", workspaceEditing);
-      pane.style.gridColumn = element.maximized ? "1 / -1" : `${element.x + 1} / span ${element.w}`;
-      pane.style.gridRow = element.maximized ? "1 / span 4" : `${element.y + 1} / span ${element.h}`;
-      const label = element.type === "app" ? directory.find((item) => Number(item.id) === element.appId)?.name ?? "App unavailable" : element.widgetType;
-      pane.innerHTML = `<header><strong></strong>${workspaceEditing ? `<div class="pane-tools">${element.maximized ? '<button type="button" data-action="save-layout" aria-label="Save layout" title="Save layout">✓</button>' : ""}<button data-action="up" aria-label="Move earlier">↑</button><button data-action="down" aria-label="Move later">↓</button><button data-action="smaller" aria-label="Make smaller">−</button><button data-action="larger" aria-label="Make larger">+</button><button data-action="half" aria-label="Half screen">½</button><button data-action="minimize" aria-label="Minimize pane">_</button><button data-action="maximize" aria-label="${element.maximized ? "Restore pane" : "Fill page"}">${element.maximized ? "↙" : "□"}</button><button data-action="remove" aria-label="Remove element">×</button></div>` : element.maximized ? `<div class="pane-tools"><button type="button" data-action="maximize" aria-label="Restore pane" title="Restore pane">↙</button></div>` : ""}</header><div class="pane-content"></div>`;
-      if (workspaceEditing) {
-        const handle = document.createElement("button"); handle.type = "button"; handle.className = "pane-resize-handle"; handle.setAttribute("aria-label", `Resize ${label}`); handle.title = "Drag to resize"; handle.textContent = "◢"; pane.append(handle);
-        handle.addEventListener("pointerdown", (event) => {
-          event.preventDefault(); event.stopPropagation(); pane.draggable = false; handle.setPointerCapture(event.pointerId);
-          const grid = elements.getBoundingClientRect(); const styles = getComputedStyle(elements); const gap = Number.parseFloat(styles.columnGap) || 0; const rowGap = Number.parseFloat(styles.rowGap) || 0;
-          const columnStep = (grid.width - gap * 11) / 12 + gap; const rowStep = (Number.parseFloat(styles.gridAutoRows) || 115) + rowGap;
-          const startX = event.clientX; const startY = event.clientY; const startW = element.w; const startH = element.h;
-          const move = (next) => { element.w = Math.max(1, Math.min(12 - element.x, startW + Math.round((next.clientX - startX) / columnStep))); element.h = Math.max(1, Math.min(48 - element.y, startH + Math.round((next.clientY - startY) / rowStep))); pane.style.gridColumn = `${element.x + 1} / span ${element.w}`; pane.style.gridRow = `${element.y + 1} / span ${element.h}`; };
-          const end = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); const feedback = target.querySelector("#workspace-feedback"); if (feedback) feedback.textContent = "Size changed in the draft. Save layout to keep it."; };
-          handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
-        });
-      }
-      pane.querySelector("header strong").textContent = label;
-      const content = pane.querySelector(".pane-content");
-      if (element.type === "widget") renderWidgetContent(element, content, directory);
-      else {
-        const appItem = directory.find((item) => Number(item.id) === element.appId);
-        if (appItem) {
-          const frameKey = `${selectedWorkspace.id}:${element.id}`;
-          if (appItem.mode !== "embedded") {
-            content.append(externalAppFallback(appItem));
-            workspaceFrames.get(frameKey)?.remove(); workspaceFrames.delete(frameKey);
-          } else {
-            let frame = workspaceFrames.get(frameKey);
-            if (frame && frame.dataset.appId !== String(appItem.id)) {
-              frame.remove();
-              workspaceFrames.delete(frameKey);
-              frame = null;
-            }
-            if (!frame) {
-              frame = document.createElement("iframe"); frame.src = `/api/apps/${appItem.id}/frame`; frame.title = appItem.name; frame.loading = "eager"; frame.referrerPolicy = "no-referrer"; frame.dataset.workspaceFrame = frameKey; frame.dataset.appId = String(appItem.id);
-              workspaceFrames.set(frameKey, frame);
-            }
-            content.append(frame);
-          }
-        } else {
-          const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "This app is no longer available to your account."; content.append(unavailable);
-        }
-      }
-      pane.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", async () => {
-        const layout = [...(workspaceDraft?.layout ?? selectedWorkspace.layout)]; const current = layout[index]; const action = button.dataset.action;
-        if (action === "save-layout") { target.querySelector("#workspace-save-layout").click(); return; }
-        if (action === "remove") layout.splice(index, 1);
-        if (action === "up" && index > 0) {
-          const previous = layout[index - 1];
-          [previous.x, current.x] = [current.x, previous.x];
-          [previous.y, current.y] = [current.y, previous.y];
-          [layout[index - 1], layout[index]] = [current, previous];
-        }
-        if (action === "down" && index < layout.length - 1) {
-          const next = layout[index + 1];
-          [next.x, current.x] = [current.x, next.x];
-          [next.y, current.y] = [current.y, next.y];
-          [layout[index + 1], layout[index]] = [current, next];
-        }
-        if (action === "smaller") { current.w = Math.max(1, current.w - 1); current.h = Math.max(1, current.h - 1); }
-        if (action === "larger") { current.w = Math.min(12 - current.x, current.w + 1); current.h = Math.min(12, current.h + 1); }
-        if (action === "half") { current.x = current.x < 6 ? 0 : 6; current.w = 6; current.h = Math.max(8, current.h); current.maximized = false; }
-        if (["up", "down"].includes(action)) layout.forEach((item) => { item.w = Math.min(item.w, 12 - item.x); item.h = Math.min(item.h, 12 - item.y); });
-        if (action === "minimize") current.minimized = !current.minimized;
-        if (action === "maximize") current.maximized = !current.maximized;
-        await saveWorkspace({ layout });
-      }));
-      return pane;
+      const isFullscreen = !workspaceEditing && workspaceFullscreenElementId === element.id;
+      const appItem = element.type === "app" ? directory.find((item) => Number(item.id) === element.appId) : null;
+      const label = element.type === "app" ? appItem?.name ?? "App unavailable" : element.widgetType;
+      return renderCanvasPane(element, index, {
+        grid: elements, editing: workspaceEditing, indexAttribute: "workspaceIndex", getLayout: draftWorkspaceLayout,
+        commit: (layout) => saveWorkspace({ layout }), label, fullscreen: isFullscreen, allowFullscreen: true,
+        onAction: async (action, itemIndex, item) => {
+          if (action === "fullscreen") { workspaceFullscreenElementId = isFullscreen ? null : item.id; await renderWorkspace(viewName); return; }
+          if (action === "configure") { openWorkspacePicker("widget", directory, itemIndex, item); return; }
+          await saveWorkspace({ layout: applyCanvasAction(draftWorkspaceLayout(), itemIndex, action, 48) });
+        },
+        renderContent: (content, item) => {
+          if (item.type === "widget") renderWidgetContent(item, content, directory);
+          else if (appItem) renderAppContent(item, content, appItem, `${selectedWorkspace.id}:${item.id}`);
+          else { const unavailable = document.createElement("p"); unavailable.className = "muted"; unavailable.textContent = "This app is no longer available to your account."; content.append(unavailable); }
+        },
+      });
     }));
+    elements.ondragstart = (event) => {
+      const pane = event.target.closest(".workspace-pane[draggable=true]");
+      if (!workspaceEditing || !pane) return;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", pane.dataset.workspaceIndex);
+      pane.classList.add("dragging");
+    };
+    elements.ondragend = (event) => event.target.closest(".workspace-pane")?.classList.remove("dragging");
+    elements.ondragover = (event) => { if (workspaceEditing && event.target.closest(".workspace-pane[draggable=true]")) event.preventDefault(); };
+    elements.ondrop = async (event) => {
+      const targetPane = event.target.closest(".workspace-pane[draggable=true]");
+      const sourceIndex = Number(event.dataTransfer.getData("text/plain"));
+      const targetIndex = Number(targetPane?.dataset.workspaceIndex);
+      if (!workspaceEditing || !targetPane || !Number.isInteger(sourceIndex) || !Number.isInteger(targetIndex) || sourceIndex === targetIndex) return;
+      event.preventDefault();
+      const layout = structuredClone(draftWorkspaceLayout());
+      swapHomePositions(layout, sourceIndex, targetIndex);
+      await saveWorkspace({ layout });
+    };
   }
 
   async function loadRemoteWidget(element, target) {
@@ -1652,7 +1765,12 @@ function startShell(user) {
   }
 
   async function saveWorkspace(changes) {
-    if (workspaceEditing && workspaceDraft) { workspaceDraft = { ...workspaceDraft, ...changes }; await renderWorkspace("workspaces"); return; }
+    if (workspaceEditing && workspaceDraft) {
+      const pending = { ...changes };
+      if (Array.isArray(pending.layout)) { workspaceDraft[workspaceDraft.editLayoutKey] = pending.layout; delete pending.layout; }
+      workspaceDraft = { ...workspaceDraft, ...pending };
+      await renderWorkspace("workspaces"); return;
+    }
     const result = await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) });
     const feedback = document.querySelector("#workspace-feedback");
     if (!result.response.ok) { if (feedback) feedback.textContent = result.body.error || "Could not save workspace."; return; }

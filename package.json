@@ -1,9 +1,9 @@
 {
   "name": "hanix-portal",
-  "version": "0.3.52",
+  "version": "0.3.53",
   "type": "module",
   "scripts": {
-    "build": "bun build web/main.js --outdir dist --minify",
+    "build": "bun build web/main.js --outdir dist --minify && cp web/index.html web/theme.css web/service-worker.js web/favicon.svg dist/ && cp -r web/assets dist/",
     "start": "bun server/server.js",
     "test": "bun test",
     "test:browser": "bun tests/browser/acceptance.mjs",

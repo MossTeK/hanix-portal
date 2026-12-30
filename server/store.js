@@ -98,10 +98,38 @@ export class PortalStore {
       group_id bigint REFERENCES workspace_groups(id) ON DELETE SET NULL,
       name text NOT NULL, sort_order integer NOT NULL DEFAULT 0,
       layout jsonb NOT NULL DEFAULT '[]'::jsonb,
+      mobile_layout jsonb DEFAULT NULL,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
       UNIQUE(user_id, name)
     )`;
+    await this.database`ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS mobile_layout jsonb DEFAULT NULL`;
     await this.importLegacy();
+    await this.database.begin(async (tx) => {
+      const applied = await tx`SELECT 1 FROM portal_migrations WHERE name = 'workspace-title-bar-v1'`;
+      if (applied.length) return;
+      await tx`UPDATE workspaces AS workspace SET layout = (
+        SELECT COALESCE(jsonb_agg(
+          CASE WHEN jsonb_typeof(item.element) = 'object'
+            THEN (item.element - 'minimized' - 'maximized') || jsonb_build_object('showTitleBar', COALESCE(item.element->'showTitleBar', 'true'::jsonb))
+            ELSE item.element END
+          ORDER BY item.ordinality
+        ), '[]'::jsonb)
+        FROM jsonb_array_elements(workspace.layout) WITH ORDINALITY AS item(element, ordinality)
+      ) WHERE jsonb_typeof(workspace.layout) = 'array'`;
+      await tx`UPDATE user_preferences AS preference SET preferences = jsonb_set(
+        preference.preferences,
+        '{homeDesktop}',
+        (SELECT COALESCE(jsonb_agg(
+          CASE WHEN jsonb_typeof(item.element) = 'object'
+            THEN (item.element - 'minimized' - 'maximized') || jsonb_build_object('showTitleBar', COALESCE(item.element->'showTitleBar', 'true'::jsonb))
+            ELSE item.element END
+          ORDER BY item.ordinality
+        ), '[]'::jsonb)
+         FROM jsonb_array_elements(preference.preferences->'homeDesktop') WITH ORDINALITY AS item(element, ordinality)),
+        true
+      ) WHERE jsonb_typeof(preference.preferences->'homeDesktop') = 'array'`;
+      await tx`INSERT INTO portal_migrations (name) VALUES ('workspace-title-bar-v1')`;
+    });
   }
 
   /** Import old records once while leaving their SQLite source untouched. */
@@ -449,18 +477,20 @@ export class PortalStore {
     const current = await this.preferences(userId);
     const clean = { theme: preferences.theme === "light" ? "light" : "dark", homeLayout: preferences.homeLayout === "list" ? "list" : "cards" };
     const homeDesktop = preferences.homeDesktop === undefined ? current.homeDesktop : validateLayout(preferences.homeDesktop);
-    if (Array.isArray(homeDesktop)) {
+    const homeMobileDesktop = preferences.homeMobileDesktop === undefined ? current.homeMobileDesktop : preferences.homeMobileDesktop === null ? null : validateLayout(preferences.homeMobileDesktop);
+    if (Array.isArray(homeDesktop) || Array.isArray(homeMobileDesktop)) {
       const [user] = await this.database`SELECT id, username, role FROM users WHERE id = ${userId}`;
       if (!user) throw new Error("user not found");
-      const appIds = new Set(homeDesktop.filter((element) => element.type === "app").map((element) => element.appId));
+      const appIds = new Set([...(Array.isArray(homeDesktop) ? homeDesktop : []), ...(Array.isArray(homeMobileDesktop) ? homeMobileDesktop : [])].filter((element) => element.type === "app").map((element) => element.appId));
       if (appIds.size) {
         const allowed = new Set((await this.apps(user)).map((app) => Number(app.id)));
-        const previousLayout = Array.isArray(current.homeDesktop) ? current.homeDesktop : [];
+        const previousLayout = [...(Array.isArray(current.homeDesktop) ? current.homeDesktop : []), ...(Array.isArray(current.homeMobileDesktop) ? current.homeMobileDesktop : [])];
         const previouslyPinned = new Set(previousLayout.filter((element) => element.type === "app").map((element) => Number(element.appId)));
         if ([...appIds].some((id) => !allowed.has(id) && !previouslyPinned.has(id))) throw new Error("home desktop includes an unavailable application");
       }
-      clean.homeDesktop = homeDesktop;
     }
+    if (Array.isArray(homeDesktop)) clean.homeDesktop = homeDesktop;
+    if (Array.isArray(homeMobileDesktop)) clean.homeMobileDesktop = homeMobileDesktop;
     await this.database`INSERT INTO user_preferences (user_id, preferences) VALUES (${userId}, ${this.database.json(clean)}) ON CONFLICT (user_id) DO UPDATE SET preferences = EXCLUDED.preferences, updated_at = now()`;
     return clean;
   }
@@ -468,7 +498,7 @@ export class PortalStore {
   /** List workspace folders and workspaces owned by one user. */
   async workspaceData(userId) {
     const groups = await this.database`SELECT id, parent_id AS "parentId", name, sort_order AS "sortOrder" FROM workspace_groups WHERE user_id = ${userId} ORDER BY sort_order, name`;
-    const workspaces = await this.database`SELECT id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, updated_at AS "updatedAt" FROM workspaces WHERE user_id = ${userId} ORDER BY sort_order, name`;
+    const workspaces = await this.database`SELECT id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt" FROM workspaces WHERE user_id = ${userId} ORDER BY sort_order, name`;
     return { groups, workspaces };
   }
 
@@ -495,15 +525,18 @@ export class PortalStore {
       if (!group) throw new Error("workspace folder not found");
     }
     const layout = validateLayout(input.layout ?? []);
+    const mobileLayout = input.mobileLayout === undefined ? null : validateLayout(input.mobileLayout);
+    await this.assertWorkspaceAppAccess(userId, [layout, mobileLayout ?? []]);
+    const encodedMobileLayout = mobileLayout === null ? null : this.database.json(mobileLayout);
     const [{ nextOrder }] = await this.database`SELECT COALESCE(MAX(sort_order) + 1, 0)::integer AS "nextOrder" FROM workspaces WHERE user_id = ${userId} AND group_id IS NOT DISTINCT FROM ${groupId}`;
     const sortOrder = validateOrder(input.sortOrder, nextOrder);
-    const [created] = await this.database`INSERT INTO workspaces (user_id, group_id, name, sort_order, layout) VALUES (${userId}, ${groupId}, ${name}, ${sortOrder}, ${this.database.json(layout)}) RETURNING id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, updated_at AS "updatedAt"`;
+    const [created] = await this.database`INSERT INTO workspaces (user_id, group_id, name, sort_order, layout, mobile_layout) VALUES (${userId}, ${groupId}, ${name}, ${sortOrder}, ${this.database.json(layout)}, ${encodedMobileLayout}) RETURNING id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt"`;
     return created;
   }
 
   /** Update one user's workspace name, folder, order, or layout. */
   async updateWorkspace(userId, id, input) {
-    const [current] = await this.database`SELECT id, group_id AS "groupId", name, sort_order AS "sortOrder", layout FROM workspaces WHERE user_id = ${userId} AND id = ${id}`;
+    const [current] = await this.database`SELECT id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout" FROM workspaces WHERE user_id = ${userId} AND id = ${id}`;
     if (!current) throw new Error("workspace not found");
     const groupId = input.groupId === undefined ? current.groupId : (input.groupId ? Number(input.groupId) : null);
     if (groupId) {
@@ -518,8 +551,21 @@ export class PortalStore {
       order = nextOrder;
     }
     const layout = input.layout === undefined ? current.layout : validateLayout(input.layout);
-    const [updated] = await this.database`UPDATE workspaces SET group_id = ${groupId}, name = ${name}, sort_order = ${order}, layout = ${this.database.json(layout)}, updated_at = now() WHERE user_id = ${userId} AND id = ${id} RETURNING id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, updated_at AS "updatedAt"`;
+    const mobileLayout = input.mobileLayout === undefined ? current.mobileLayout : input.mobileLayout === null ? null : validateLayout(input.mobileLayout);
+    await this.assertWorkspaceAppAccess(userId, [layout, mobileLayout ?? []], [current.layout ?? [], current.mobileLayout ?? []]);
+    const encodedMobileLayout = mobileLayout === null ? null : this.database.json(mobileLayout);
+    const [updated] = await this.database`UPDATE workspaces SET group_id = ${groupId}, name = ${name}, sort_order = ${order}, layout = ${this.database.json(layout)}, mobile_layout = ${encodedMobileLayout}, updated_at = now() WHERE user_id = ${userId} AND id = ${id} RETURNING id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt"`;
     return updated;
+  }
+
+  async assertWorkspaceAppAccess(userId, layouts, previouslySaved = []) {
+    const appIds = new Set(layouts.flat().filter((element) => element.type === "app").map((element) => Number(element.appId)));
+    if (!appIds.size) return;
+    const [user] = await this.database`SELECT id, username, role FROM users WHERE id = ${userId}`;
+    if (!user) throw new Error("user not found");
+    const allowed = new Set((await this.apps(user)).map((app) => Number(app.id)));
+    const retained = new Set(previouslySaved.flat().filter((element) => element.type === "app").map((element) => Number(element.appId)));
+    if ([...appIds].some((id) => !allowed.has(id) && !retained.has(id))) throw new Error("workspace includes an unavailable application");
   }
 
   /** Remove one of the current user's workspaces. */
@@ -571,7 +617,7 @@ function validateOrder(value, fallback) {
   return order;
 }
 
-function validateLayout(layout) {
+export function validateLayout(layout) {
   if (!Array.isArray(layout) || layout.length > 16) throw new Error("workspace layout must contain at most 16 elements");
   const ids = new Set();
   return layout.map((element) => {
@@ -590,9 +636,10 @@ function validateLayout(layout) {
       position[key] = value;
     }
     if (position.x + position.w > 12 || position.y + position.h > 48) throw new Error("workspace element exceeds the 12-column canvas");
+    const presentation = { ...position, showTitleBar: element.showTitleBar !== false };
     return element.type === "app"
-      ? { id: element.id, type: "app", appId: Number(element.appId), ...position, minimized: element.minimized === true, maximized: element.maximized === true }
-      : { id: element.id, type: "widget", widgetType: element.widgetType, config: validateWidgetConfig(element.widgetType, element.config ?? {}), ...position, minimized: element.minimized === true, maximized: element.maximized === true };
+      ? { id: element.id, type: "app", appId: Number(element.appId), ...presentation }
+      : { id: element.id, type: "widget", widgetType: element.widgetType, config: validateWidgetConfig(element.widgetType, element.config ?? {}), ...presentation };
   });
 }
 
