@@ -995,6 +995,7 @@ async function runTarget(name, baseUrl) {
         await editingMaximized.getByRole("button", { name: "Save layout" }).click();
         const maximized = page.locator(".workspace-pane.maximized:not(.editing)");
         await maximized.waitFor();
+        assert.equal(await page.locator(".workspace-heading").isVisible(), false, "fullscreen app mode must hide workspace chrome above the embedded app");
         const normalRestore = page.getByRole("button", { name: "Restore pane" });
         await normalRestore.waitFor();
         assert.equal(await page.locator(".workspace-pane.maximized.editing").count(), 0, "saving the layout must rerender the maximized app outside editor mode");
