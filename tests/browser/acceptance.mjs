@@ -358,6 +358,10 @@ async function runTarget(name, baseUrl) {
       else if (diagnostics.assetAudit?.assetVersionsMatch) {
         const desktopCanvas = page.locator("#home-desktop-elements");
         if (await desktopCanvas.count()) {
+          await page.waitForFunction((expectedIds) => {
+            const observedIds = [...document.querySelectorAll("#home-desktop-elements > .home-desktop-pane")].map((pane) => pane.dataset.elementId);
+            return observedIds.length === expectedIds.length && expectedIds.every((id, index) => observedIds[index] === id);
+          }, defaultHome.map((item) => item.id));
           const observedHome = await desktopCanvas.locator(".home-desktop-pane").evaluateAll((panes) => panes.map((pane) => pane.dataset.elementId));
           assert.deepEqual(observedHome, defaultHome.map((item) => item.id), "production Home must render the user's saved elements in order without rewriting their layout");
         }
@@ -948,6 +952,24 @@ async function runTarget(name, baseUrl) {
       });
       diagnostics.workspaceNormalGeometry = normalGeometry;
       await page.screenshot({ path: join(output, "workspace-sidebar-canvas-1672x941.png") });
+      await page.getByRole("button", { name: "Open full screen", exact: true }).click();
+      const fullScreenPane = page.locator(".workspace-pane.maximized:not(.editing)");
+      await fullScreenPane.waitFor();
+      const fullScreenGeometry = await fullScreenPane.evaluate((pane) => {
+        const rect = pane.getBoundingClientRect();
+        const frame = pane.querySelector("iframe")?.getBoundingClientRect();
+        const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, position: getComputedStyle(pane).position };
+      });
+      diagnostics.workspaceFullScreenGeometry = fullScreenGeometry;
+      assert.equal(fullScreenGeometry.left, fullScreenGeometry.sidebarRight, `fullscreen app must begin at the sidebar edge: ${JSON.stringify(fullScreenGeometry)}`);
+      assert.equal(fullScreenGeometry.top, 0, `fullscreen app must reach the top edge: ${JSON.stringify(fullScreenGeometry)}`);
+      assert.ok(fullScreenGeometry.right >= 1671 && fullScreenGeometry.bottom >= 940, `fullscreen app must cover the whole remaining canvas: ${JSON.stringify(fullScreenGeometry)}`);
+      assert.equal(fullScreenGeometry.frameLeft, fullScreenGeometry.sidebarRight, `the iframe itself must fill the area after the sidebar: ${JSON.stringify(fullScreenGeometry)}`);
+      assert.ok(fullScreenGeometry.frameRight >= 1671 && fullScreenGeometry.frameTop === 0 && fullScreenGeometry.frameBottom >= 940, `the embedded app must reach all canvas edges: ${JSON.stringify(fullScreenGeometry)}`);
+      await page.screenshot({ path: join(output, "workspace-sidebar-app-fullscreen-1672x941.png") });
+      await page.getByRole("button", { name: "Restore pane", exact: true }).click();
+      await fullScreenPane.waitFor({ state: "detached" });
       await page.getByRole("button", { name: "Edit workspace", exact: true }).click();
       const toolbox = page.locator("#workspace-inspector");
       await toolbox.waitFor({ state: "visible" });
@@ -966,7 +988,13 @@ async function runTarget(name, baseUrl) {
       await page.locator("#workspace-inspector").waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "Collapse sidebar" }).click();
       assert.equal(await page.getByRole("button", { name: "Expand sidebar" }).isVisible(), true, "the collapsed rail must keep a visible arrow to restore it");
-      assert.equal(await page.locator("#workspace-nav .workspace-link span:last-child").evaluate((item) => getComputedStyle(item).display), "none", "collapsed workspace names must hide while the icon remains");
+      assert.equal(await page.locator("#workspace-nav .workspace-link").first().locator("span:last-child").evaluate((item) => getComputedStyle(item).display), "none", "collapsed workspace names must hide while the icon remains");
+      await page.getByRole("button", { name: "Expand sidebar" }).click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "expanded mobile navigation must overlay without widening the workspace canvas");
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      assert.equal(await page.getByRole("button", { name: "Expand sidebar" }).isVisible(), true, "mobile collapsed rail must retain its expand arrow");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "collapsed mobile navigation must leave the workspace canvas within the viewport");
       await page.getByRole("button", { name: "Expand sidebar" }).click();
       await page.setViewportSize({ width: 1365, height: 900 });
     });
@@ -1018,6 +1046,8 @@ async function runTarget(name, baseUrl) {
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
         await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.locator("#workspace-editor").waitFor();
+        await page.locator(".workspace-pane").first().waitFor({ state: "attached" });
+        await page.locator(".workspace-pane.app-pane iframe[data-app-id]").waitFor({ state: "attached" });
       const initialTitle = page.locator(".workspace-pane.app-pane:not(.maximized) > header > strong");
       const titleState = await initialTitle.evaluateAll((items) => items.map((item) => ({ text: item.textContent, display: getComputedStyle(item).display, visibility: getComputedStyle(item).visibility, bounds: (() => { const r = item.getBoundingClientRect(); return { width: r.width, height: r.height }; })() })));
       diagnostics.workspaceInitialTitle = titleState;
@@ -1064,8 +1094,8 @@ async function runTarget(name, baseUrl) {
         assert.equal(editLayout.inspectorVisible, true, "editing must show the dedicated workspace inspector");
         assert.equal(editLayout.inspectorPosition, "fixed", `the editor toolbox must float above the canvas: ${JSON.stringify(editLayout)}`);
         assert.ok(editLayout.mainLeft === editLayout.sidebarRight && editLayout.mainRight >= 1364 && editLayout.inspectorWidth >= 280, `the editor toolbox must not shrink the canvas beside the sidebar: ${JSON.stringify(editLayout)}`);
-        await page.getByRole("tab", { name: "Layout" }).click();
-        assert.equal(await page.getByRole("button", { name: "Rename workspace" }).isVisible(), true, "workspace settings must be available from the Layout tab");
+        await page.getByRole("tab", { name: "Workspace" }).click();
+        assert.equal(await page.getByRole("button", { name: "Rename workspace" }).isVisible(), true, "workspace settings must be available from the Workspace tab");
         await page.getByRole("tab", { name: "Elements" }).click();
         await page.locator("#workspace-inspector-search").fill("Applications");
         assert.equal(await page.getByRole("button", { name: "Add widget" }).isVisible(), false, "inspector search must filter element categories");
