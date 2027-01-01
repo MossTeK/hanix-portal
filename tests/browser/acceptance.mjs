@@ -244,7 +244,7 @@ async function runTarget(name, baseUrl) {
     await check("Portal login reaches usable Home", async () => {
       authMethod = await authenticate(page, baseUrl, join(output, "login-screen.png"), join(output, "login-flow-failure.png"));
       diagnostics.authMethod = authMethod;
-      await page.getByRole("heading", { name: "Home" }).waitFor();
+      await page.locator("#home-recent-apps").waitFor({ state: "visible" });
       assert.equal(await page.locator("nav[aria-label='Primary navigation']").isVisible(), true);
       authenticated = true;
       const favicon = await page.evaluate(async () => {
@@ -359,7 +359,7 @@ async function runTarget(name, baseUrl) {
 
     await check("approved viewport screenshot and responsive baseline", async () => {
       await page.locator('button[data-view="home"]').click();
-      await page.getByRole("heading", { name: "Home" }).waitFor();
+      await page.locator("#home-recent-apps").waitFor({ state: "visible" });
       const defaultHome = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
       if (name === "staging") assert.equal(defaultHome.length, 1, "a newly initialized staging Home must have a compact clock/date workspace, not an auto-populated app grid");
       else if (diagnostics.assetAudit?.assetVersionsMatch) {
@@ -915,7 +915,7 @@ async function runTarget(name, baseUrl) {
       const requestedRestoreTheme = process.env.PORTAL_BROWSER_RESTORE_THEME;
       const restoreLight = requestedRestoreTheme === "light" ? true : requestedRestoreTheme === "dark" ? false : wasLight;
       await page.locator('button[data-view="home"]').click();
-      await page.getByRole("heading", { name: "Home" }).waitFor();
+      await page.locator("#home-recent-apps").waitFor({ state: "visible" });
       if (!wasLight) {
         await page.getByRole("button", { name: "Toggle theme" }).click();
         await page.waitForFunction(() => document.body.classList.contains("light"));
@@ -981,6 +981,20 @@ async function runTarget(name, baseUrl) {
       });
       diagnostics.workspaceNormalGeometry = normalGeometry;
       await page.screenshot({ path: join(output, "workspace-sidebar-canvas-1672x941.png") });
+      for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1280, height: 800 }]) {
+        await page.setViewportSize(size);
+        const geometry = await page.evaluate(() => {
+          const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+          const canvas = document.querySelector("#view.workspace-canvas-page").getBoundingClientRect();
+          return { sidebarRight: sidebar.right, canvasLeft: canvas.left, canvasRight: canvas.right, canvasBottom: canvas.bottom, width: innerWidth, height: innerHeight };
+        });
+        diagnostics.workspaceViewportGeometry ??= [];
+        diagnostics.workspaceViewportGeometry.push({ ...size, ...geometry });
+        assert.ok(geometry.canvasLeft === geometry.sidebarRight && geometry.canvasRight >= size.width - 1 && geometry.canvasBottom >= size.height - 1, `workspace canvas must fill the changing viewport beside the sidebar at ${size.width}x${size.height}: ${JSON.stringify(geometry)}`);
+        if (size.width === 390) await page.screenshot({ path: join(output, "workspace-sidebar-canvas-portrait-390x844.png") });
+        if (size.width === 844) await page.screenshot({ path: join(output, "workspace-sidebar-canvas-landscape-844x390.png") });
+      }
+      await page.setViewportSize({ width: 1672, height: 941 });
       const normalPaneCount = await page.locator(".workspace-pane").count();
       if (normalPaneCount === 1 && await page.locator(".workspace-pane.app-pane").count() === 1) {
         const onlyApp = page.locator(".workspace-pane.app-pane");
@@ -1278,6 +1292,22 @@ async function runTarget(name, baseUrl) {
           const state = await response.json();
           return state.workspaces.find((workspace) => workspace.name === name).layout[0].displayMode;
         }, temporaryWorkspace), "half", "the half-screen preset must persist across reload");
+        const halfWidth = await page.locator(".workspace-pane.app-pane").evaluate((pane) => pane.getBoundingClientRect().width);
+        await page.getByRole("button", { name: "Open full screen" }).click();
+        const fullPane = page.locator(".workspace-pane.app-pane.maximized:not(.editing)");
+        await fullPane.waitFor({ state: "visible" });
+        const fullGeometry = await fullPane.evaluate((pane) => {
+          const rect = pane.getBoundingClientRect();
+          const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height, sidebarRight: sidebar.right, viewportWidth: innerWidth, viewportHeight: innerHeight };
+        });
+        diagnostics.halfToFullCanvas = { halfWidth, ...fullGeometry };
+        assert.ok(fullGeometry.width > halfWidth * 1.8, `Open full screen must visibly expand a half-width app: ${JSON.stringify(diagnostics.halfToFullCanvas)}`);
+        assert.equal(fullGeometry.left, fullGeometry.sidebarRight, `full-screen app must start at the sidebar edge: ${JSON.stringify(fullGeometry)}`);
+        assert.ok(fullGeometry.right >= fullGeometry.viewportWidth - 1 && fullGeometry.bottom >= fullGeometry.viewportHeight - 1, `full-screen app must fill the canvas: ${JSON.stringify(fullGeometry)}`);
+        await page.getByRole("button", { name: "Restore pane" }).click();
+        await page.locator(".workspace-pane.app-pane:not(.maximized)").waitFor({ state: "visible" });
+        assert.ok(Math.abs(await page.locator(".workspace-pane.app-pane").evaluate((pane) => pane.getBoundingClientRect().width) - halfWidth) < 2, "restoring the pane must return to its saved half-screen size");
         assert.equal(await page.evaluate(async (name) => {
           const response = await fetch("/api/workspaces");
           const state = await response.json();
@@ -1512,7 +1542,7 @@ async function runTarget(name, baseUrl) {
       await page.waitForFunction(async () => (await fetch("/api/me")).ok);
       await page.locator(".network-status").waitFor({ state: "hidden" });
       await page.locator('button[data-view="home"]').click();
-      await page.getByRole("heading", { name: "Home" }).waitFor();
+      await page.locator("#home-recent-apps").waitFor({ state: "visible" });
     });
 
     await check("telemetry failure is shown honestly", async () => {
@@ -1522,7 +1552,7 @@ async function runTarget(name, baseUrl) {
       await page.getByText("Telemetry unavailable; retaining the last observation and retrying.").waitFor();
       await page.unroute("**/api/status");
       await page.locator('button[data-view="home"]').click();
-      await page.getByRole("heading", { name: "Home" }).waitFor();
+      await page.locator("#home-recent-apps").waitFor({ state: "visible" });
       await page.route("**/api/apps", (route) => route.fulfill({ status: 503, body: "{}", contentType: "application/json" }));
       await page.getByRole("button", { name: /Cluster status/ }).click();
       await page.getByRole("heading", { name: "Cluster status" }).waitFor();
