@@ -64,6 +64,13 @@
 - The previous full-screen assertion compared the app edge with `innerWidth`, which included Chrome’s 15 px scrollbar gutter; the observed frame right edge matched `documentElement.clientWidth`. The check now measures the usable page edge and captures the frame before asserting.
 - Source 0.3.57 now keeps the selected app full-bleed behind the editor toolbox, fills a single default/full-canvas app workspace, keeps explicit half-screen geometry, and tests sidebar label collapse. Source, registry, fleet promotion, and fresh deployed acceptance remain pending.
 
+### Deployed 0.3.59 mobile navigation failure and follow-up (2027-01-01)
+
+- Authenticated Google Chrome 158 with DevTools loaded the public Portal and completed the Authentik flow. The deployed run passed 16 checks, failed 5, and skipped 1. Normal workspace, full-canvas app, toolbox overlay, PWA, Home editor, push lifecycle, status, permissions, and sign-in rendered. The screenshots show the app filling the canvas beside the sidebar, and the pencil toolbox floating over the app.
+- The first failing check exposed a real responsive navigation issue: at 390×844, a maximized app iframe sat above the expanded sidebar and intercepted the sidebar's collapse click. The remaining four failures cascaded because the harness could not leave that workspace. The sidebar is now assigned a higher stacking layer than app panes, while the toolbox remains above both; source 0.3.60 is pending promotion and must rerun this exact interaction before acceptance.
+- DevTools captured expected authorization probes (401/403), an Outline app-owned `POST /api/auth.info` 401, and canceled frame/navigation requests during page changes. There were no uncaught Portal runtime errors. Persistence/fullscreen mutation checks did not run because the earlier sidebar click failure stopped their navigation.
+- Fresh screenshots are in `/home/moss/workspace/verification/portal-corrective-2027-01-01/release-0.3.59/deployed/deployed/`. Side-by-side review against renders 04–05 and the user's annotated screenshots confirms the workspace title/action strip is absent, the Forgejo frame fills the area beside the sidebar, and edit tools overlay that app. The latest written user direction controls the toolbox layout where it differs from the older approved render's docked inspector.
+
 ### Authenticated deployed release 0.3.51 (2026-12-30)
 
 - Source PR #75 merged as `dcb56064a91845182830702e00db786d4ce7d9a2`; registry PR #63 merged as `d84dbe5211b4ad63867a68596daca043641a1312`; private fleet PR #61 merged as `8da3c79b5c74e28500c6496d2c889b06ee3a5979`.

@@ -1,5 +1,5 @@
-const CACHE = "hanix-portal-shell-v0.3.59";
-const SHELL = ["/", "/main.js?v=0.3.59", "/theme.css?v=0.3.59", "/assets/pwa/manifest.webmanifest", "/assets/pwa/icon-192.png", "/assets/pwa/icon-512.png", "/assets/pwa/maskable-192.png", "/assets/pwa/maskable-512.png", "/assets/pwa/apple-touch-icon.png"];
+const CACHE = "hanix-portal-shell-v0.3.60";
+const SHELL = ["/", "/main.js?v=0.3.60", "/theme.css?v=0.3.60", "/assets/pwa/manifest.webmanifest", "/assets/pwa/icon-192.png", "/assets/pwa/icon-512.png", "/assets/pwa/maskable-192.png", "/assets/pwa/maskable-512.png", "/assets/pwa/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
