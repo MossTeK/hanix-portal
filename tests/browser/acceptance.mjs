@@ -1043,6 +1043,12 @@ async function runTarget(name, baseUrl) {
       assert.equal(editGeometry.popupPosition, "fixed", `the toolbox must overlay the canvas instead of splitting it: ${JSON.stringify(editGeometry)}`);
       assert.equal(editGeometry.canvasLeft, editGeometry.sidebarRight, `the canvas must begin at the persistent sidebar edge: ${JSON.stringify(editGeometry)}`);
       assert.ok(editGeometry.canvasRight >= editGeometry.viewportRight - 1 && editGeometry.popupWidth >= 300, `the toolbox must not reduce the full usable canvas: ${JSON.stringify(editGeometry)}`);
+      assert.equal(await page.locator('#workspace-inspector [data-workspace-pane-action="half"], #workspace-inspector [data-workspace-pane-action="full"]').count(), 0, "permanent size buttons are replaced by snap layout choices");
+      assert.equal(await page.getByRole("button", { name: "Move earlier" }).count(), 1, "selected element ordering stays available from the floating toolbox for keyboard users");
+      assert.equal(await page.getByRole("button", { name: "Arrange layout" }).isVisible(), true, "snap choices have a keyboard-accessible editor control");
+      await page.getByRole("tab", { name: "Workspace" }).click();
+      assert.equal(await page.locator("#workspace-color").count(), 1, "workspace settings expose a color picker for its folder");
+      assert.equal(await page.locator("#workspace-color").getAttribute("type"), "color");
       await page.screenshot({ path: join(output, "workspace-sidebar-toolbox-1672x941.png") });
       await page.getByRole("button", { name: "Cancel edits" }).click();
       await page.locator("#workspace-inspector").waitFor({ state: "hidden" });
@@ -1090,6 +1096,25 @@ async function runTarget(name, baseUrl) {
         assert.equal(await appPicker.getByRole("button", { name: /HaNix Portal/ }).count(), 0, "workspace app selection must not offer the Portal itself");
         await appPicker.locator(".workspace-picker-item").filter({ has: page.getByText(appItem.name, { exact: true }) }).click();
         await appPicker.getByRole("button", { name: "Add to workspace" }).click();
+        const snapTargets = page.locator("#workspace-snap-chooser [data-snap]");
+        assert.equal(await snapTargets.count(), 10, "snap chooser must offer full, halves, thirds and quadrants");
+        const snapPreviewAudit = await page.locator(".workspace-pane .workspace-edit-drag-handle").first().evaluate((header) => {
+          const transfer = new DataTransfer();
+          header.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+          const target = document.querySelector('#workspace-snap-chooser [data-snap="right-third"]');
+          target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+          return { chooserVisible: !document.querySelector("#workspace-snap-chooser").hidden, previewVisible: !document.querySelector("#workspace-snap-preview").hidden, gridColumn: document.querySelector("#workspace-snap-preview").style.gridColumn };
+        });
+        assert.equal(snapPreviewAudit.chooserVisible, true, "dragging an element exposes the top-edge snap chooser");
+        assert.equal(snapPreviewAudit.previewVisible, true, "hovering a snap target previews its placement");
+        await page.keyboard.press("Escape");
+        assert.equal(await page.locator("#workspace-snap-preview").isVisible(), false, "Escape cancels the uncommitted snap preview");
+        await page.locator(".workspace-pane .workspace-edit-drag-handle").first().evaluate((handle) => {
+          const transfer = new DataTransfer();
+          handle.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+          document.querySelector('#workspace-snap-chooser [data-snap="left-third"]').dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+        });
+        await page.waitForFunction(() => [...document.querySelectorAll(".workspace-pane")].some((pane) => /span 4/.test(pane.style.gridColumn)));
         const resizeHandle = page.getByRole("button", { name: `Resize ${appItem.name}` });
         const originalColumn = await page.locator(`.workspace-pane iframe[data-app-id="${appItem.id}"]`).evaluate((frame) => frame.closest(".workspace-pane").style.gridColumn);
         const handleBounds = await resizeHandle.boundingBox();
@@ -1101,6 +1126,11 @@ async function runTarget(name, baseUrl) {
         diagnostics.resizeAudit = { handleBounds, originalColumn, resizedColumn };
         assert.match(resizedColumn, /span (?:[1-9]|1[0-2])$/, `dragging the resize grip must leave a valid app pane width (observed ${resizedColumn || "no inline width"})`);
         assert.notEqual(resizedColumn, originalColumn, `dragging the resize grip must change the app pane width (original ${originalColumn}; observed ${resizedColumn})`);
+        await page.getByRole("button", { name: "Arrange layout" }).click();
+        await page.getByRole("dialog", { name: "Arrange selected element" }).getByRole("button", { name: "Full canvas" }).click();
+        await page.waitForFunction(() => [...document.querySelectorAll(".workspace-pane")].some((pane) => /span 12/.test(pane.style.gridColumn)));
+        await page.getByRole("tab", { name: "Workspace" }).click();
+        await page.locator("#workspace-color").fill("#467acb");
         const workspaceSaveResponse = page.waitForResponse((response) => response.url().includes("/api/workspaces/") && response.request().method() === "PATCH");
         await page.getByRole("button", { name: "Save layout" }).click();
         const workspaceSave = await workspaceSaveResponse;
@@ -1150,14 +1180,15 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: /edit workspace/i }).click();
         await page.screenshot({ path: join(output, "workspace-edit-1365x900.png") });
         const editLayout = await page.evaluate(() => {
+          const viewportContentRight = document.documentElement.clientWidth;
           const main = document.querySelector(".workspace-main").getBoundingClientRect();
           const inspector = document.querySelector("#workspace-inspector").getBoundingClientRect();
           const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
-          return { inspectorVisible: !document.querySelector("#workspace-inspector").hidden, inspectorPosition: getComputedStyle(document.querySelector("#workspace-inspector")).position, mainLeft: main.left, mainRight: main.right, sidebarRight: sidebar.right, inspectorLeft: inspector.left, inspectorWidth: inspector.width };
+          return { inspectorVisible: !document.querySelector("#workspace-inspector").hidden, inspectorPosition: getComputedStyle(document.querySelector("#workspace-inspector")).position, mainLeft: main.left, mainRight: main.right, viewportContentRight, sidebarRight: sidebar.right, inspectorLeft: inspector.left, inspectorWidth: inspector.width };
         });
         assert.equal(editLayout.inspectorVisible, true, "editing must show the dedicated workspace inspector");
         assert.equal(editLayout.inspectorPosition, "fixed", `the editor toolbox must float above the canvas: ${JSON.stringify(editLayout)}`);
-        assert.ok(editLayout.mainLeft === editLayout.sidebarRight && editLayout.mainRight >= 1364 && editLayout.inspectorWidth >= 280, `the editor toolbox must not shrink the canvas beside the sidebar: ${JSON.stringify(editLayout)}`);
+        assert.ok(editLayout.mainLeft === editLayout.sidebarRight && editLayout.mainRight >= editLayout.viewportContentRight - 1 && editLayout.inspectorWidth >= 280, `the editor toolbox must not shrink the canvas beside the sidebar: ${JSON.stringify(editLayout)}`);
         await page.getByRole("tab", { name: "Workspace" }).click();
         assert.equal(await page.getByRole("button", { name: "Rename workspace" }).isVisible(), true, "workspace settings must be available from the Workspace tab");
         await page.getByRole("tab", { name: "Elements" }).click();
@@ -1171,7 +1202,9 @@ async function runTarget(name, baseUrl) {
         await widgets.getByRole("button", { name: "Add to workspace" }).click();
         assert.equal(await page.locator(".workspace-pane").count(), 2, "widget picker must add a real widget to the draft canvas");
         const clockPane = page.locator(".workspace-pane").filter({ hasText: "Clock" });
-        await page.getByRole("button", { name: "Half screen" }).click();
+        await page.locator("#workspace-selected-element").selectOption({ label: "Clock" });
+        await page.getByRole("button", { name: "Arrange layout" }).click();
+        await page.getByRole("dialog", { name: "Arrange selected element" }).getByRole("button", { name: "Left half" }).click();
         assert.match(await clockPane.evaluate((pane) => pane.style.gridColumn), /span 6/, "widgets must support half-screen sizing in the draft");
         await page.getByRole("button", { name: "Configure widget" }).click();
         const configureWidget = page.getByRole("dialog", { name: "Configure widget" });
@@ -1224,7 +1257,9 @@ async function runTarget(name, baseUrl) {
         await page.locator(".workspace-pane").first().waitFor();
         assert.equal(await page.locator(".workspace-pane").count(), 1, "Cancel must discard the draft widget without mutating persisted layout");
         await page.getByRole("button", { name: /edit workspace/i }).click();
-        await page.getByRole("button", { name: "Half screen" }).click();
+        await page.locator("#workspace-selected-element").selectOption({ index: 0 });
+        await page.getByRole("button", { name: "Arrange layout" }).click();
+        await page.getByRole("dialog", { name: "Arrange selected element" }).getByRole("button", { name: "Left half" }).click();
         assert.match(await page.locator(".workspace-pane").first().evaluate((pane) => pane.style.gridColumn), /span 6/, "app half-screen sizing must update the canvas geometry");
         assert.equal(await page.locator(".workspace-pane").first().evaluate((pane) => pane.classList.contains("maximized")), false, "the explicit half-screen preset must leave the app beside the sidebar");
         await page.getByRole("button", { name: "Save layout" }).click();
@@ -1239,32 +1274,60 @@ async function runTarget(name, baseUrl) {
           const state = await response.json();
           return state.workspaces.find((workspace) => workspace.name === name).layout[0].displayMode;
         }, temporaryWorkspace), "half", "the half-screen preset must persist across reload");
+        assert.equal(await page.evaluate(async (name) => {
+          const response = await fetch("/api/workspaces");
+          const state = await response.json();
+          return state.workspaces.find((workspace) => workspace.name === name).color;
+        }, temporaryWorkspace), "#467acb", "workspace folder color must persist across reload");
         const desktopLayoutBeforeMobile = await page.evaluate(async (name) => {
           const response = await fetch("/api/workspaces");
           const state = await response.json();
           return state.workspaces.find((workspace) => workspace.name === name).layout;
         }, temporaryWorkspace);
         await page.setViewportSize({ width: 390, height: 844 });
+        if (!await page.evaluate(() => document.body.classList.contains("collapsed"))) await page.getByRole("button", { name: "Collapse sidebar" }).click();
+        assert.equal(await page.locator(".sidebar").evaluate((sidebar) => Math.round(sidebar.getBoundingClientRect().width)), 56, "the mobile canvas follows the actual collapsed rail width");
         await page.getByRole("button", { name: /edit workspace/i }).click();
         await page.locator("#add-widget-pane").click();
         await page.locator(".workspace-picker-item").filter({ hasText: "Clock" }).click();
         await page.getByRole("button", { name: "Add to workspace" }).click();
+        await page.locator("#workspace-selected-element").selectOption({ index: 0 });
+        await page.getByRole("button", { name: "Arrange layout" }).click();
+        await page.getByRole("dialog", { name: "Arrange selected element" }).getByRole("button", { name: "Top half" }).click();
+        await page.locator("#workspace-selected-element").selectOption({ index: 1 });
+        await page.getByRole("button", { name: "Arrange layout" }).click();
+        await page.getByRole("dialog", { name: "Arrange selected element" }).getByRole("button", { name: "Bottom half" }).click();
         const keyboardMoveEarlier = page.getByRole("button", { name: "Move earlier" });
         await keyboardMoveEarlier.focus();
         await page.keyboard.press("Enter");
         await page.waitForFunction(() => document.querySelector(".workspace-pane header strong")?.textContent === "clock");
+        await page.getByRole("button", { name: "Hide workspace tools" }).click();
+        assert.equal(await page.locator("#workspace-inspector").isVisible(), false, "the sidebar pencil hides the toolbox without discarding the draft");
         const mobilePaneCenters = await page.locator(".workspace-pane").evaluateAll((panes) => panes.slice(0, 2).map((pane) => {
           const rect = pane.getBoundingClientRect();
           return { x: rect.left + rect.width / 2, y: rect.top + Math.min(24, rect.height / 2) };
         }));
-        await page.locator(".workspace-pane").first().evaluate((pane, target) => {
+        await page.screenshot({ path: join(output, "workspace-mobile-before-touch.png") });
+        diagnostics.mobileTouchTargets = await page.evaluate((centers) => centers.map((point) => {
+          const hit = document.elementFromPoint(point.x, point.y);
+          const pane = hit?.closest(".workspace-pane");
+          return { ...point, hitTag: hit?.tagName ?? null, workspaceIndex: pane?.dataset.workspaceIndex ?? null, paneText: pane?.querySelector("header strong")?.textContent ?? null, scrollY: window.scrollY };
+        }), mobilePaneCenters);
+        diagnostics.mobileTouchAudit = await page.locator(".workspace-pane").first().evaluate((pane, target) => {
           const header = pane.querySelector(":scope > header");
+          const events = [];
+          for (const type of ["pointerdown", "pointermove", "pointerup"]) header.addEventListener(type, (event) => events.push({ type, pointerType: event.pointerType, button: event.button, x: event.clientX, y: event.clientY }), { capture: true });
           const init = { bubbles: true, pointerId: 41, pointerType: "touch", button: 0, buttons: 1 };
           header.dispatchEvent(new PointerEvent("pointerdown", { ...init, clientX: target.startX, clientY: target.startY }));
           header.dispatchEvent(new PointerEvent("pointermove", { ...init, clientX: target.endX, clientY: target.endY }));
           header.dispatchEvent(new PointerEvent("pointerup", { ...init, buttons: 0, clientX: target.endX, clientY: target.endY }));
+          return { events, hasHeader: Boolean(header), paneBounds: (() => { const r = pane.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })() };
         }, { startX: mobilePaneCenters[0].x, startY: mobilePaneCenters[0].y, endX: mobilePaneCenters[1].x, endY: mobilePaneCenters[1].y });
-        await page.waitForFunction(() => document.querySelector(".workspace-pane header strong")?.textContent.startsWith("browser-embedded-"));
+        await page.waitForTimeout(100);
+        diagnostics.mobileTouchAfter = await page.locator(".workspace-pane").evaluateAll((panes) => panes.map((pane) => ({ name: pane.querySelector("header strong")?.textContent ?? null, index: pane.dataset.workspaceIndex, column: pane.style.gridColumn, row: pane.style.gridRow })));
+        await page.waitForFunction((name) => document.querySelector(".workspace-pane header strong")?.textContent === name, appItem.name);
+        await page.locator("#workspace-edit-sidebar").click();
+        await page.locator("#workspace-inspector").waitFor({ state: "visible" });
         const mobileWorkspaceSaveResponse = page.waitForResponse((response) => response.url().includes("/api/workspaces/") && response.request().method() === "PATCH");
         await page.getByRole("button", { name: "Save layout" }).click();
         const mobileWorkspaceSave = await mobileWorkspaceSaveResponse;
