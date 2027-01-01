@@ -1059,6 +1059,8 @@ async function runTarget(name, baseUrl) {
         const appItem = directory.find((item) => item.launchable !== false && item.mode === "embedded" && (item.registryManaged || (name === "staging" && authMethod === "local")));
         assert.ok(appItem, "the staging fixture must include an actual authorized portal app");
         await page.getByRole("button", { name: "Workspaces" }).click();
+        await page.getByRole("button", { name: "Edit workspace" }).click();
+        await page.getByRole("tab", { name: "Workspace" }).click();
         await page.getByRole("button", { name: "New workspace" }).click();
         const createWorkspaceDialog = page.getByRole("dialog", { name: "New workspace" });
         await createWorkspaceDialog.getByLabel("Workspace name").fill(temporaryWorkspace);
