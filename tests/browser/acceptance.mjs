@@ -1242,8 +1242,8 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: /cancel edits/i }).click();
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
-        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.locator("#workspace-editor").waitFor();
+        assert.equal(await page.locator(".workspace-heading").count(), 0, "refresh must restore the last active workspace without workspace directory chrome");
         assert.equal(await page.getByRole("heading", { name: "Workspaces", exact: true }).count(), 0, "an opened workspace must use the full canvas instead of retaining directory chrome");
         assert.equal(await page.getByRole("button", { name: "Workspaces", exact: true }).isVisible(), true, "the persistent sidebar must provide a route back to workspace management");
         await page.getByRole("button", { name: "Workspaces", exact: true }).click();
@@ -1265,8 +1265,8 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: "Save layout" }).click();
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
-        await page.getByRole("button", { name: `Open workspace ${temporaryWorkspace}` }).click();
         await page.locator("#workspace-editor").waitFor();
+        assert.equal(await page.locator(".workspace-heading").count(), 0, "refresh must restore the last active workspace instead of returning to the directory");
         assert.equal(await page.locator(".workspace-heading").count(), 0, "an opened workspace must not render the workspace title or action bar");
         assert.match(await page.locator(".workspace-pane").first().evaluate((pane) => pane.style.gridColumn), /span 6/, "half-screen app geometry must persist across reload");
         assert.equal(await page.evaluate(async (name) => {
@@ -1279,6 +1279,34 @@ async function runTarget(name, baseUrl) {
           const state = await response.json();
           return state.workspaces.find((workspace) => workspace.name === name).color;
         }, temporaryWorkspace), "#467acb", "workspace folder color must persist across reload");
+        await page.getByRole("button", { name: "Edit workspace", exact: true }).click();
+        await page.locator("#workspace-inspector").waitFor({ state: "visible" });
+        await page.locator("#workspace-selected-element").selectOption({ index: 0 });
+        const selectedElementId = await page.locator("#workspace-selected-element").inputValue();
+        await page.getByRole("button", { name: "Toggle title" }).click();
+        assert.equal(await page.locator(".workspace-pane.app-pane > header > strong").count(), 0, "the unsaved workspace draft must be visibly updated before a sidebar toggle");
+        const activeFrame = await page.locator(".workspace-pane.app-pane iframe[data-app-id]").elementHandle();
+        await page.getByRole("button", { name: "Collapse sidebar" }).click();
+        await page.getByRole("button", { name: "Expand sidebar" }).waitFor({ state: "visible" });
+        assert.equal(await page.locator("#workspace-inspector").isVisible(), true, "sidebar collapse must leave the editor draft open");
+        assert.equal(await page.locator("#workspace-selected-element").inputValue(), selectedElementId, "sidebar collapse must preserve the selected element");
+        assert.equal(await activeFrame.evaluate((frame) => frame.isConnected), true, "sidebar collapse must keep the embedded frame mounted");
+        await page.getByRole("button", { name: "Expand sidebar" }).click();
+        assert.equal(await page.locator("#workspace-inspector").isVisible(), true, "sidebar expansion must leave the editor draft open");
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.getByRole("button", { name: "Collapse sidebar" }).click();
+        await page.getByRole("button", { name: "Expand sidebar" }).waitFor({ state: "visible" });
+        assert.equal(await page.locator("#workspace-inspector").isVisible(), true, "mobile sidebar collapse must preserve the editor draft");
+        assert.equal(await page.locator("#workspace-selected-element").inputValue(), selectedElementId, "mobile sidebar collapse must preserve the selected element");
+        await page.getByRole("button", { name: "Expand sidebar" }).click();
+        await page.setViewportSize({ width: 1365, height: 900 });
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForSelector('nav[aria-label="Primary navigation"]');
+        await page.locator("#workspace-inspector").waitFor({ state: "visible" });
+        assert.equal(await page.locator("#workspace-selected-element").inputValue(), selectedElementId, "refresh must restore the selected element from the active edit draft");
+        assert.equal(await page.locator(".workspace-pane.app-pane > header > strong").count(), 0, "refresh must restore unsaved layout edits in the same workspace");
+        await page.getByRole("button", { name: "Cancel edits" }).click();
+        assert.equal(await page.locator(".workspace-pane.app-pane > header > strong").isVisible(), true, "cancel after refresh must return to the saved workspace layout");
         const desktopLayoutBeforeMobile = await page.evaluate(async (name) => {
           const response = await fetch("/api/workspaces");
           const state = await response.json();
