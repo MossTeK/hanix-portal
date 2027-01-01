@@ -968,8 +968,8 @@ function startShell(user) {
     if (action === "down" && index < updated.length - 1) swapHomePositions(updated, index, index + 1);
     if (action === "smaller") { current.w = Math.max(1, current.w - 1); current.h = Math.max(1, current.h - 1); }
     if (action === "larger") { current.w = Math.min(12 - current.x, current.w + 1); current.h = Math.min(maxRows - current.y, current.h + 1); }
-    if (action === "half") { current.x = current.x < 6 ? 0 : 6; current.w = 6; current.h = Math.max(8, current.h); }
-    if (action === "full") { current.x = 0; current.y = 0; current.w = 12; current.h = maxRows; }
+    if (action === "half") { current.x = current.x < 6 ? 0 : 6; current.w = 6; current.h = Math.max(8, current.h); if (current.type === "app") current.displayMode = "half"; }
+    if (action === "full") { current.x = 0; current.y = 0; current.w = 12; current.h = maxRows; if (current.type === "app") current.displayMode = "canvas"; }
     if (action === "title-bar") current.showTitleBar = current.showTitleBar === false;
     return updated;
   }
@@ -1658,7 +1658,7 @@ function startShell(user) {
       const position = findCanvasPosition(currentLayout, selected.type === "widget" && selected.id === "calendar" ? 8 : 6, selected.type === "widget" && selected.id === "calendar" ? 5 : 4, mobile);
       if (!position) { feedback.textContent = "The workspace canvas is full. Remove an element or make room first."; return; }
       const element = selected.type === "app"
-        ? { id: `app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId: selected.id, ...position }
+        ? { id: `app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId: selected.id, displayMode: "canvas", ...position }
         : { id: `widget-${crypto.randomUUID().slice(0, 8)}`, type: "widget", widgetType: selected.id, config, ...position };
       workspaceSelectedElementId = element.id;
       workspaceFullscreenElementId = element.type === "app" ? element.id : null;
@@ -1677,9 +1677,8 @@ function startShell(user) {
     const activeLayout = draftWorkspaceLayout();
     if (![...(selectedWorkspace.layout ?? []), ...(selectedWorkspace.mobileLayout ?? [])].some((element) => element.id === workspaceFullscreenElementId)) workspaceFullscreenElementId = null;
     const onlyApp = activeLayout.length === 1 && activeLayout[0].type === "app" ? activeLayout[0] : null;
-    const intentionallyHalfScreen = onlyApp?.w === 6 && onlyApp.h >= 8;
-    const defaultOrFullCanvas = onlyApp && (onlyApp.w < 6 || (onlyApp.w === 6 && onlyApp.h <= 4) || (onlyApp.w === 12 && onlyApp.h >= 8));
-    if (!workspaceEditing && !workspaceFullscreenElementId && defaultOrFullCanvas && !intentionallyHalfScreen && workspaceFullscreenDismissedElementId !== onlyApp.id) workspaceFullscreenElementId = onlyApp.id;
+    const wantsCanvas = onlyApp?.displayMode !== "half";
+    if (!workspaceEditing && !workspaceFullscreenElementId && onlyApp && wantsCanvas && workspaceFullscreenDismissedElementId !== onlyApp.id) workspaceFullscreenElementId = onlyApp.id;
     document.querySelector("#view")?.classList.toggle("workspace-app-fullscreen", Boolean(workspaceFullscreenElementId));
     const editButton = document.querySelector("#workspace-edit-sidebar");
     editButton.hidden = false;
@@ -1772,6 +1771,7 @@ function startShell(user) {
       const updated = structuredClone(currentLayout);
       if (action === "full") {
         updated[index].x = 0; updated[index].y = 0; updated[index].w = 12; updated[index].h = 8;
+        if (item.type === "app") updated[index].displayMode = "canvas";
         workspaceFullscreenElementId = item.type === "app" ? item.id : null;
         workspaceFullscreenDismissedElementId = null;
       } else {

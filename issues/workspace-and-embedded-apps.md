@@ -30,7 +30,7 @@
 - [x] Creating a workspace opens a named dialog, then presents the authorized app picker instead of leaving a blank workspace.
 - [x] Replace the widget type prompt with a dialog listing supported widgets and their required configuration.
 - [x] Let users drag a pane resize handle and arrange panes with direct, understandable controls; persist the chosen size and position.
-- [x] Support useful pane sizes including half-screen and full-screen, with a clear restore-to-canvas action.
+- [ ] Support useful pane sizes including half-screen and full-screen, with a clear restore-to-canvas action.
 - [x] Make the canvas responsive on desktop and mobile while preserving saved layout intent.
 - [ ] Keep a selected app full-bleed beside the persistent sidebar in normal and edit views; make the sidebar pencil open an overlay toolbox without shrinking the app, and keep app/widget size presets persistent.
 - [ ] Hide every sidebar text label, including workspace and folder names, while collapsed; retain the visible expand arrow.
@@ -51,8 +51,8 @@
 ### Verification and release evidence
 
 - [x] Add focused regression coverage for sidebar expansion, workspace picker dialogs, resize/persist, half/full-screen layout, embedded app loading, permission filtering, and no history panel on Workspaces.
-- [x] Verify desktop and mobile in Chrome with DevTools, including console and failed network requests.
-- [x] Compare deployed screenshots against the approved render and the user's reported defects.
+- [ ] Verify desktop and mobile in Chrome with DevTools, including console and failed network requests.
+- [ ] Compare deployed screenshots against the approved render and the user's reported defects.
 - [x] Verify PWA notification opt-in, push delivery to the current device only, disable/unsubscribe cleanup, and in-app fallback when browser permission is denied.
 - [ ] Verify installability and launch behavior on supported desktop, Android and iOS devices.
 - [x] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
@@ -138,3 +138,12 @@
 - After node1's controller restarted at 12:53:59 UTC, node2 stopped `hanix-portal.service` at 12:54:03 UTC. The controller's current app status is `blocked` with reason `no live eligible installed node`; the public route returned HTTP 503 in three consecutive checks. No active Portal owner is serving on nodes1–3. No Cloudflare or DNS changes were made, and no deployment was attempted on nodes2 or 3.
 - Read-only evidence includes node/service logs, etcd status records, installed manifests, active generation paths, and the public 503 checks. The ZFS pool and NFS mount are healthy, and the controller, agents, and etcd are active. Further node deployments are paused while the live Portal route and owner state are unhealthy.
 - This release is not accepted. Restore normal HaNix ownership and the public Portal route, deploy the exact .48 fleet revision through the safe path, then rerun the full authenticated Chrome/DevTools suite and compare .48 screenshots side by side with the approved renders before marking any remaining acceptance item Done.
+
+### Production verification and reopened workspace acceptance (2027-01-01)
+
+- Source PR #85, registry PR #69, and private fleet PR #67 promoted Portal 0.3.57 through the existing chain. HaNix apply succeeded on nodes 1–3; agents, etcd, and the node1 controller are active. The public route recovered to HTTP 200 through the VIP and public hostname after a short owner handoff.
+- Authenticated Google Chrome 158 with DevTools ran the deployed suite against `https://hanix.mossmsp.com`. Result: 13 passed, 8 failed, 0 skipped. The critical live failure is `named workspace fills the canvas`: the saved single Authentik pane measured 790.5px wide against a 1,581px canvas, leaving most of the page empty. The deployed screenshots `workspace-normal-1365x900.png` and `workspace-edit-1365x900.png` show the mismatch; the edit toolbox itself floats over the canvas.
+- Chrome captured 0 uncaught page errors, 22 console errors, 29 failed requests, and 19 HTTP-error responses, including intentional denied/offline probes and failures after the first Home editor check stopped the remaining interaction flow. The temporary `browser-check-1798803099947` workspace was deleted and confirmed absent.
+- Full Bun run: 21 passed, 5 failed at local PostgreSQL authentication (`28P01`, user `moss`); browser testing continued against production and verified Authentik login, PWA shell, push delivery/cleanup, live status, and workspace cleanup.
+- This run invalidates earlier checked Chrome and render acceptance for the current app-canvas behavior. Source 0.3.58 now treats a lone workspace app as full-canvas by default, persists an explicit half-screen preset, and adds regression checks for both modes. It is not accepted until its merged registry/fleet pins, active generations, authenticated Chrome screenshots, and all required checks are verified.
+- Evidence: `/home/moss/workspace/verification/portal-corrective-2027-01-01/release-0.3.57/deployed/` (screenshots, DevTools diagnostics, and trace).

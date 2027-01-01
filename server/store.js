@@ -638,7 +638,7 @@ export function validateLayout(layout) {
     if (position.x + position.w > 12 || position.y + position.h > 48) throw new Error("workspace element exceeds the 12-column canvas");
     const presentation = { ...position, showTitleBar: element.showTitleBar !== false };
     return element.type === "app"
-      ? { id: element.id, type: "app", appId: Number(element.appId), ...presentation }
+      ? { id: element.id, type: "app", appId: Number(element.appId), displayMode: element.displayMode === "half" ? "half" : "canvas", ...presentation }
       : { id: element.id, type: "widget", widgetType: element.widgetType, config: validateWidgetConfig(element.widgetType, element.config ?? {}), ...presentation };
   });
 }
