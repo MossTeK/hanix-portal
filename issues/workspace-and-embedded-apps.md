@@ -27,7 +27,7 @@
 ### Workspace canvas and app selection
 
 - [x] Replace the workspace app ID prompt with a dialog that lists every launchable HaNix app the signed-in user can access, with useful identity (name/icon/description) and search where needed.
-- [ ] Creating a workspace opens a named dialog, then presents the authorized app picker instead of leaving a blank workspace.
+- [x] Creating a workspace opens a named dialog, then presents the authorized app picker instead of leaving a blank workspace.
 - [x] Replace the widget type prompt with a dialog listing supported widgets and their required configuration.
 - [x] Let users drag a pane resize handle and arrange panes with direct, understandable controls; persist the chosen size and position.
 - [ ] Support useful pane sizes including half-screen and full-screen, with a clear restore-to-canvas action.
@@ -71,12 +71,12 @@
 - DevTools captured expected authorization probes (401/403), an Outline app-owned `POST /api/auth.info` 401, and canceled frame/navigation requests during page changes. There were no uncaught Portal runtime errors. Persistence/fullscreen mutation checks did not run because the earlier sidebar click failure stopped their navigation.
 - Fresh screenshots are in `/home/moss/workspace/verification/portal-corrective-2027-01-01/release-0.3.59/deployed/deployed/`. Side-by-side review against renders 04–05 and the user's annotated screenshots confirms the workspace title/action strip is absent, the Forgejo frame fills the area beside the sidebar, and edit tools overlay that app. The latest written user direction controls the toolbox layout where it differs from the older approved render's docked inspector.
 
-### User screenshot review and workspace creation regression (2027-01-01)
+### Authenticated screenshot review and 0.3.62 workspace fix (2027-01-01)
 
-- The two newly attached screenshots show a workspace title/action strip above the canvas, a docked editor occupying the right side, and the app confined to a narrow tile. The red annotations identify that the app should own the full canvas to the right of the sidebar and the edit toolbox should float over it.
-- Authenticated Chrome 158 on production 0.3.60 captured a different layout at `/home/moss/workspace/verification/portal-corrective-2027-01-01/release-0.3.60-final/deployed/`: the title/action strip is removed, the full Forgejo app is beside the sidebar, and the pencil toolbox floats over the canvas. The discrepancy means the attached browser view is still rendering different client assets; identify and verify its cache/version state before claiming the user's view is fixed.
-- The current Chrome run exposed a functional regression after removing the top strip: its **New workspace** button was also removed, leaving no creation path while a workspace is selected. The acceptance run failed waiting for that button; no temporary workspace was created, and cleanup confirmed it was absent. Source 0.3.61 now adds **New workspace** to the toolbox's Workspace tab and updates browser coverage to use that path; local layout tests, flake evaluation, and package build pass. It is pending source review, registry/fleet promotion, deployment, and fresh authenticated Chrome acceptance.
-- The same 0.3.60 Chrome run's push delivery endpoint returned HTTP 502 for `/api/push/test`; subscription cleanup succeeded. Reopen push delivery acceptance until a current-device delivery succeeds.
+- The attached captures show the workspace title/action strip, a docked editor column, and Forgejo squeezed into a narrow tile. The red annotations specify a full-width app canvas to the right of the sidebar and a floating pencil toolbox. File timestamps place these captures before the 0.3.58 deployment.
+- Fresh authenticated Google Chrome 158 screenshots from production 0.3.61 show the workspace title/action strip removed, Forgejo filling the content area beside the sidebar, the toolbox floating over the app, and a visible collapsed-sidebar expand arrow. Side-by-side review against renders 04–05 confirms the canvas hierarchy; the user-directed floating toolbox takes precedence over the older render's docked inspector.
+- The 0.3.61 Chrome run confirmed the named workspace dialog and authorized app picker, saved and reloaded a temporary app workspace, and cleaned it up. It also exposed a real toolbox defect: remove used a shortened copy to overwrite the original array without replacing the array, so the selected widget remained in the draft. Source 0.3.62 replaces the layout with the returned array and adds a browser regression check; Nix evaluation and package build pass. Source review, registry/fleet promotion, deployment and final acceptance remain pending.
+- Push delivery was received by the isolated Chrome service worker in successful runs; other attempts received HTTP 502 because FCM returned HTTP 410 for an expired subscription endpoint. Every test removed its temporary subscription. Keep current-device push acceptance open until the corrective release completes a fresh delivery check.
 
 ### Authenticated deployed release 0.3.51 (2026-12-30)
 

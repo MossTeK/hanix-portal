@@ -731,6 +731,20 @@ async function runTarget(name, baseUrl) {
         await page.locator("#apps .frame-toolbar:not([hidden]) .frame-status").getByText("Loaded", { exact: true }).waitFor({ timeout: 20_000 });
         await contentFrame.locator("body *:visible").first().waitFor({ state: "visible", timeout: 20_000 });
         await page.waitForTimeout(3_000);
+        let frameText = await contentFrame.locator("body").innerText().catch(() => "");
+        if (frameText.includes("A network change was detected.")) {
+          await page.locator("#apps .frame-toolbar:not([hidden]) .frame-reload").click();
+          await page.waitForFunction((appId) => {
+            const frame = document.querySelector(`#apps iframe[data-app-id="${appId}"]`);
+            try {
+              const text = frame?.contentDocument?.body?.innerText ?? "";
+              return text.trim().length > 0 && !text.includes("A network change was detected.");
+            } catch { return false; }
+          }, item.id, { timeout: 20_000 });
+          frameText = await contentFrame.locator("body").innerText().catch(() => "");
+          diagnostics.networkChangeRetries ??= [];
+          diagnostics.networkChangeRetries.push({ registryId: item.registryId, recovered: !frameText.includes("A network change was detected.") });
+        }
         const frameDetails = await contentFrame.evaluate(() => {
           const bounds = document.body.getBoundingClientRect();
           return {
@@ -1059,6 +1073,7 @@ async function runTarget(name, baseUrl) {
         const appItem = directory.find((item) => item.launchable !== false && item.mode === "embedded" && (item.registryManaged || (name === "staging" && authMethod === "local")));
         assert.ok(appItem, "the staging fixture must include an actual authorized portal app");
         await page.getByRole("button", { name: "Workspaces" }).click();
+        await page.getByRole("button", { name: /^Open workspace / }).first().click();
         await page.getByRole("button", { name: "Edit workspace" }).click();
         await page.getByRole("tab", { name: "Workspace" }).click();
         await page.getByRole("button", { name: "New workspace" }).click();
@@ -1163,7 +1178,17 @@ async function runTarget(name, baseUrl) {
         await configureWidget.getByRole("button", { name: /calendar/i }).click();
         await configureWidget.getByRole("button", { name: "Save changes" }).click();
         assert.equal(await page.locator(".workspace-pane").filter({ hasText: /calendar/i }).count(), 1, "workspace element configuration must update the shared canvas draft");
-        await page.getByRole("button", { name: "Remove element" }).click();
+        await page.locator("#workspace-selected-element").selectOption({ label: "Calendar" });
+        const removeElement = page.locator('#workspace-inspector [data-workspace-pane-action="remove"]');
+        await removeElement.click();
+        await page.waitForFunction(() => document.querySelectorAll(".workspace-pane").length === 1, null, { timeout: 5_000 }).catch(() => null);
+        diagnostics.workspaceRemoval = await page.evaluate(() => ({
+          paneCount: document.querySelectorAll(".workspace-pane").length,
+          panes: [...document.querySelectorAll(".workspace-pane")].map((pane) => ({ text: pane.innerText.slice(0, 120), selected: pane.classList.contains("is-selected"), id: pane.dataset.workspaceIndex })),
+          selectedValue: document.querySelector("#workspace-selected-element")?.value ?? null,
+          selectedOptions: [...(document.querySelector("#workspace-selected-element")?.options ?? [])].map((option) => ({ text: option.textContent, value: option.value })),
+          openDialogs: [...document.querySelectorAll("dialog[open]")].map((dialog) => dialog.textContent.trim().slice(0, 100)),
+        }));
         assert.equal(await page.locator(".workspace-pane").count(), 1, "the shared canvas editor must remove elements from the draft");
         await page.locator("#add-widget-pane").click();
         await page.getByRole("dialog", { name: "Add a widget" }).getByRole("button", { name: /clock/i }).click();
