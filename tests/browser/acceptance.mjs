@@ -503,6 +503,10 @@ async function runTarget(name, baseUrl) {
             for (const notification of await registration.getNotifications()) notification.close();
             return { removed, storedCount: (await (await fetch("/api/push/subscription")).json()).count };
           });
+          const dialog = page.locator("#notification-settings");
+          if (await dialog.isVisible().catch(() => false)) {
+            await dialog.getByRole("button", { name: "Close" }).click().catch(() => dialog.evaluate((element) => element.close()));
+          }
           diagnostics.pushLifecycle.cleanup = cleanup;
           assert.equal(cleanup.removed, true, "test cleanup must remove the temporary device subscription");
           assert.equal(cleanup.storedCount, initial.storedCount, "test cleanup must preserve subscriptions belonging to other devices");
@@ -635,6 +639,9 @@ async function runTarget(name, baseUrl) {
       assert.deepEqual(savedAfter, savedBefore, "cancel must discard the draft without changing saved preferences");
       try {
         await page.setViewportSize({ width: 390, height: 844 });
+        if (await page.getByRole("button", { name: "Collapse sidebar", exact: true }).isVisible()) {
+          await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+        }
         await page.getByRole("button", { name: "Edit workspace" }).click();
         await page.getByRole("tab", { name: "Layout" }).click();
         await page.getByRole("button", { name: "Start empty" }).click();
@@ -691,6 +698,8 @@ async function runTarget(name, baseUrl) {
       const collapse = page.getByRole("button", { name: "Collapse sidebar" });
       await collapse.click();
       assert.equal(await page.evaluate(() => document.body.classList.contains("collapsed")), true);
+      const collapsedLabels = await page.locator(".sidebar nav>button span, .sidebar .account span, .workspace-nav .nav-label, .workspace-folder-label span:last-child, .workspace-link span:last-child").evaluateAll((items) => items.map((item) => ({ text: item.textContent.trim(), display: getComputedStyle(item).display })));
+      assert.ok(collapsedLabels.every((item) => item.display === "none"), `all sidebar text, including workspace names, must collapse behind the icon rail: ${JSON.stringify(collapsedLabels)}`);
       await page.getByRole("button", { name: "Expand sidebar" }).click();
       assert.equal(await page.evaluate(() => document.body.classList.contains("collapsed")), false);
       if (await page.locator("#home-app-list").isHidden()) await page.locator("#home-apps-toggle").click();
@@ -952,40 +961,72 @@ async function runTarget(name, baseUrl) {
       });
       diagnostics.workspaceNormalGeometry = normalGeometry;
       await page.screenshot({ path: join(output, "workspace-sidebar-canvas-1672x941.png") });
-      await page.getByRole("button", { name: "Open full screen", exact: true }).click();
+      const normalPaneCount = await page.locator(".workspace-pane").count();
+      if (normalPaneCount === 1 && await page.locator(".workspace-pane.app-pane").count() === 1) {
+        const onlyApp = page.locator(".workspace-pane.app-pane");
+        const onlyAppGeometry = await onlyApp.evaluate((pane) => {
+          const rect = pane.getBoundingClientRect();
+          const frame = pane.querySelector("iframe")?.getBoundingClientRect();
+          const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+          return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, viewportRight: document.documentElement.clientWidth };
+        });
+        diagnostics.workspaceSingleAppGeometry = onlyAppGeometry;
+        assert.equal(onlyAppGeometry.left, onlyAppGeometry.sidebarRight, `a single-app workspace must start at the persistent sidebar: ${JSON.stringify(onlyAppGeometry)}`);
+        assert.equal(onlyAppGeometry.top, 0, `a single-app workspace must begin at the top of the page: ${JSON.stringify(onlyAppGeometry)}`);
+        assert.ok(onlyAppGeometry.right >= onlyAppGeometry.viewportRight - 1 && onlyAppGeometry.bottom >= 940, `a single-app workspace must fill the usable canvas: ${JSON.stringify(onlyAppGeometry)}`);
+        assert.equal(onlyAppGeometry.frameLeft, onlyAppGeometry.sidebarRight, `a single app frame must start beside the sidebar: ${JSON.stringify(onlyAppGeometry)}`);
+        assert.ok(onlyAppGeometry.frameRight >= onlyAppGeometry.viewportRight - 1 && onlyAppGeometry.frameTop === 0 && onlyAppGeometry.frameBottom >= 940, `a single app frame must fill the workspace page: ${JSON.stringify(onlyAppGeometry)}`);
+      }
       const fullScreenPane = page.locator(".workspace-pane.maximized:not(.editing)");
+      if (!(await fullScreenPane.count())) await page.getByRole("button", { name: "Open full screen", exact: true }).click();
       await fullScreenPane.waitFor();
       const fullScreenGeometry = await fullScreenPane.evaluate((pane) => {
         const rect = pane.getBoundingClientRect();
         const frame = pane.querySelector("iframe")?.getBoundingClientRect();
         const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
-        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, position: getComputedStyle(pane).position };
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, viewportRight: document.documentElement.clientWidth, position: getComputedStyle(pane).position };
       });
       diagnostics.workspaceFullScreenGeometry = fullScreenGeometry;
+      await page.screenshot({ path: join(output, "workspace-sidebar-app-fullscreen-1672x941.png") });
       assert.equal(fullScreenGeometry.left, fullScreenGeometry.sidebarRight, `fullscreen app must begin at the sidebar edge: ${JSON.stringify(fullScreenGeometry)}`);
       assert.equal(fullScreenGeometry.top, 0, `fullscreen app must reach the top edge: ${JSON.stringify(fullScreenGeometry)}`);
-      assert.ok(fullScreenGeometry.right >= 1671 && fullScreenGeometry.bottom >= 940, `fullscreen app must cover the whole remaining canvas: ${JSON.stringify(fullScreenGeometry)}`);
+      assert.ok(fullScreenGeometry.right >= fullScreenGeometry.viewportRight - 1 && fullScreenGeometry.bottom >= 940, `fullscreen app must cover the whole usable canvas: ${JSON.stringify(fullScreenGeometry)}`);
       assert.equal(fullScreenGeometry.frameLeft, fullScreenGeometry.sidebarRight, `the iframe itself must fill the area after the sidebar: ${JSON.stringify(fullScreenGeometry)}`);
-      assert.ok(fullScreenGeometry.frameRight >= 1671 && fullScreenGeometry.frameTop === 0 && fullScreenGeometry.frameBottom >= 940, `the embedded app must reach all canvas edges: ${JSON.stringify(fullScreenGeometry)}`);
-      await page.screenshot({ path: join(output, "workspace-sidebar-app-fullscreen-1672x941.png") });
+      assert.ok(fullScreenGeometry.frameRight >= fullScreenGeometry.viewportRight - 1 && fullScreenGeometry.frameTop === 0 && fullScreenGeometry.frameBottom >= 940, `the embedded app must reach all usable canvas edges: ${JSON.stringify(fullScreenGeometry)}`);
       await page.getByRole("button", { name: "Restore pane", exact: true }).click();
       await fullScreenPane.waitFor({ state: "detached" });
       await page.getByRole("button", { name: "Edit workspace", exact: true }).click();
+      const editingApp = page.locator(".workspace-pane.maximized.editing");
+      await editingApp.waitFor({ state: "visible" });
+      const editingAppGeometry = await editingApp.evaluate((pane) => {
+        const rect = pane.getBoundingClientRect();
+        const frame = pane.querySelector("iframe")?.getBoundingClientRect();
+        const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, viewportRight: document.documentElement.clientWidth };
+      });
+      diagnostics.workspaceEditingAppGeometry = editingAppGeometry;
+      assert.equal(editingAppGeometry.left, editingAppGeometry.sidebarRight, `the selected app must stay full canvas behind the editor toolbox: ${JSON.stringify(editingAppGeometry)}`);
+      assert.equal(editingAppGeometry.top, 0, `the selected app must reach the top edge during editing: ${JSON.stringify(editingAppGeometry)}`);
+      assert.ok(editingAppGeometry.right >= editingAppGeometry.viewportRight - 1 && editingAppGeometry.bottom >= 940, `the selected app must fill the page behind the toolbox: ${JSON.stringify(editingAppGeometry)}`);
+      assert.equal(editingAppGeometry.frameLeft, editingAppGeometry.sidebarRight, `the app frame must start beside the persistent sidebar: ${JSON.stringify(editingAppGeometry)}`);
+      assert.ok(editingAppGeometry.frameRight >= editingAppGeometry.viewportRight - 1 && editingAppGeometry.frameTop === 0 && editingAppGeometry.frameBottom >= 940, `the app frame must fill every usable canvas edge while editing: ${JSON.stringify(editingAppGeometry)}`);
       const toolbox = page.locator("#workspace-inspector");
       await toolbox.waitFor({ state: "visible" });
       const editGeometry = await page.evaluate(() => {
         const canvas = document.querySelector(".workspace-main").getBoundingClientRect();
         const popup = document.querySelector("#workspace-inspector").getBoundingClientRect();
         const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
-        return { canvasLeft: canvas.left, canvasRight: canvas.right, sidebarRight: sidebar.right, popupLeft: popup.left, popupWidth: popup.width, popupPosition: getComputedStyle(document.querySelector("#workspace-inspector")).position };
+        return { canvasLeft: canvas.left, canvasRight: canvas.right, sidebarRight: sidebar.right, viewportRight: document.documentElement.clientWidth, popupLeft: popup.left, popupWidth: popup.width, popupPosition: getComputedStyle(document.querySelector("#workspace-inspector")).position };
       });
       diagnostics.workspaceEditorGeometry = editGeometry;
       assert.equal(editGeometry.popupPosition, "fixed", `the toolbox must overlay the canvas instead of splitting it: ${JSON.stringify(editGeometry)}`);
       assert.equal(editGeometry.canvasLeft, editGeometry.sidebarRight, `the canvas must begin at the persistent sidebar edge: ${JSON.stringify(editGeometry)}`);
-      assert.ok(editGeometry.canvasRight >= 1671 && editGeometry.popupWidth >= 300, `the toolbox must not reduce the full-width canvas: ${JSON.stringify(editGeometry)}`);
+      assert.ok(editGeometry.canvasRight >= editGeometry.viewportRight - 1 && editGeometry.popupWidth >= 300, `the toolbox must not reduce the full usable canvas: ${JSON.stringify(editGeometry)}`);
       await page.screenshot({ path: join(output, "workspace-sidebar-toolbox-1672x941.png") });
       await page.getByRole("button", { name: "Cancel edits" }).click();
       await page.locator("#workspace-inspector").waitFor({ state: "hidden" });
+      await editingApp.waitFor({ state: "detached" });
+      await page.locator(".workspace-pane.maximized:not(.editing)").waitFor({ state: "visible" });
       await page.getByRole("button", { name: "Collapse sidebar" }).click();
       assert.equal(await page.getByRole("button", { name: "Expand sidebar" }).isVisible(), true, "the collapsed rail must keep a visible arrow to restore it");
       assert.equal(await page.locator("#workspace-nav .workspace-link").first().locator("span:last-child").evaluate((item) => getComputedStyle(item).display), "none", "collapsed workspace names must hide while the icon remains");

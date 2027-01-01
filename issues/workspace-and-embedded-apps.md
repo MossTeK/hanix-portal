@@ -32,6 +32,8 @@
 - [x] Let users drag a pane resize handle and arrange panes with direct, understandable controls; persist the chosen size and position.
 - [x] Support useful pane sizes including half-screen and full-screen, with a clear restore-to-canvas action.
 - [x] Make the canvas responsive on desktop and mobile while preserving saved layout intent.
+- [ ] Keep a selected app full-bleed beside the persistent sidebar in normal and edit views; make the sidebar pencil open an overlay toolbox without shrinking the app, and keep app/widget size presets persistent.
+- [ ] Hide every sidebar text label, including workspace and folder names, while collapsed; retain the visible expand arrow.
 
 ### Embedded application behavior
 
@@ -55,6 +57,12 @@
 - [ ] Verify installability and launch behavior on supported desktop, Android and iOS devices.
 - [x] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
 - [x] Restore a healthy Portal owner and public route after the .48 controller/ownership incident, then verify the corrective release on all three fleet nodes before acceptance.
+
+### Reopened from the user’s annotated screenshots (2027-01-01)
+
+- The deployed 0.3.56 authenticated Chrome run confirmed the normal named workspace and edit view still render the selected application in a partial-width tile. The edit toolbox is already a fixed overlay from the sidebar pencil, but the iframe behind it does not fill the canvas. This is the gap marked in the user screenshots.
+- The previous full-screen assertion compared the app edge with `innerWidth`, which included Chrome’s 15 px scrollbar gutter; the observed frame right edge matched `documentElement.clientWidth`. The check now measures the usable page edge and captures the frame before asserting.
+- Source 0.3.57 now keeps the selected app full-bleed behind the editor toolbox, fills a single default/full-canvas app workspace, keeps explicit half-screen geometry, and tests sidebar label collapse. Source, registry, fleet promotion, and fresh deployed acceptance remain pending.
 
 ### Authenticated deployed release 0.3.51 (2026-12-30)
 
