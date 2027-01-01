@@ -27,7 +27,7 @@
 ### Workspace canvas and app selection
 
 - [x] Replace the workspace app ID prompt with a dialog that lists every launchable HaNix app the signed-in user can access, with useful identity (name/icon/description) and search where needed.
-- [x] Creating a workspace opens a named dialog, then presents the authorized app picker instead of leaving a blank workspace.
+- [ ] Creating a workspace opens a named dialog, then presents the authorized app picker instead of leaving a blank workspace.
 - [x] Replace the widget type prompt with a dialog listing supported widgets and their required configuration.
 - [x] Let users drag a pane resize handle and arrange panes with direct, understandable controls; persist the chosen size and position.
 - [ ] Support useful pane sizes including half-screen and full-screen, with a clear restore-to-canvas action.
@@ -53,7 +53,7 @@
 - [x] Add focused regression coverage for sidebar expansion, workspace picker dialogs, resize/persist, half/full-screen layout, embedded app loading, permission filtering, and no history panel on Workspaces.
 - [ ] Verify desktop and mobile in Chrome with DevTools, including console and failed network requests.
 - [ ] Compare deployed screenshots against the approved render and the user's reported defects.
-- [x] Verify PWA notification opt-in, push delivery to the current device only, disable/unsubscribe cleanup, and in-app fallback when browser permission is denied.
+- [ ] Verify PWA notification opt-in, push delivery to the current device only, disable/unsubscribe cleanup, and in-app fallback when browser permission is denied.
 - [ ] Verify installability and launch behavior on supported desktop, Android and iOS devices.
 - [x] Record source, registry, and fleet revisions plus authenticated deployed verification evidence before closing this issue.
 - [x] Restore a healthy Portal owner and public route after the .48 controller/ownership incident, then verify the corrective release on all three fleet nodes before acceptance.
@@ -70,6 +70,13 @@
 - The first failing check exposed a real responsive navigation issue: at 390×844, a maximized app iframe sat above the expanded sidebar and intercepted the sidebar's collapse click. The remaining four failures cascaded because the harness could not leave that workspace. The sidebar is now assigned a higher stacking layer than app panes, while the toolbox remains above both; source 0.3.60 is pending promotion and must rerun this exact interaction before acceptance.
 - DevTools captured expected authorization probes (401/403), an Outline app-owned `POST /api/auth.info` 401, and canceled frame/navigation requests during page changes. There were no uncaught Portal runtime errors. Persistence/fullscreen mutation checks did not run because the earlier sidebar click failure stopped their navigation.
 - Fresh screenshots are in `/home/moss/workspace/verification/portal-corrective-2027-01-01/release-0.3.59/deployed/deployed/`. Side-by-side review against renders 04–05 and the user's annotated screenshots confirms the workspace title/action strip is absent, the Forgejo frame fills the area beside the sidebar, and edit tools overlay that app. The latest written user direction controls the toolbox layout where it differs from the older approved render's docked inspector.
+
+### User screenshot review and workspace creation regression (2027-01-01)
+
+- The two newly attached screenshots show a workspace title/action strip above the canvas, a docked editor occupying the right side, and the app confined to a narrow tile. The red annotations identify that the app should own the full canvas to the right of the sidebar and the edit toolbox should float over it.
+- Authenticated Chrome 158 on production 0.3.60 captured a different layout at `/home/moss/workspace/verification/portal-corrective-2027-01-01/release-0.3.60-final/deployed/`: the title/action strip is removed, the full Forgejo app is beside the sidebar, and the pencil toolbox floats over the canvas. The discrepancy means the attached browser view is still rendering different client assets; identify and verify its cache/version state before claiming the user's view is fixed.
+- The current Chrome run exposed a functional regression after removing the top strip: its **New workspace** button was also removed, leaving no creation path while a workspace is selected. The acceptance run failed waiting for that button; no temporary workspace was created, and cleanup confirmed it was absent. Source 0.3.61 now adds **New workspace** to the toolbox's Workspace tab and updates browser coverage to use that path; local layout tests, flake evaluation, and package build pass. It is pending source review, registry/fleet promotion, deployment, and fresh authenticated Chrome acceptance.
+- The same 0.3.60 Chrome run's push delivery endpoint returned HTTP 502 for `/api/push/test`; subscription cleanup succeeded. Reopen push delivery acceptance until a current-device delivery succeeds.
 
 ### Authenticated deployed release 0.3.51 (2026-12-30)
 
