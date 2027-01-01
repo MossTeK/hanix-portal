@@ -81,6 +81,9 @@ function formatBytes(value) {
 
 function startShell(user) {
   const uiIcon = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="/assets/ui/sprite.svg#${name}"></use></svg>`;
+  const workspaceStorageScope = encodeURIComponent(String(user.id ?? user.username));
+  const activeWorkspaceStorageKey = `hanix-active-workspace:${workspaceStorageScope}`;
+  const workspaceEditStorageKey = (id) => `hanix-workspace-edit:${workspaceStorageScope}:${id}`;
   app.innerHTML = `<aside class="sidebar"><div class="brand"><img class="brand-mark" src="/assets/brand/mark.svg" alt=""><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${uiIcon("panel-left-close")}</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">${uiIcon("house")}<span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">${uiIcon("chevron-down")}</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><button data-view="workspaces" title="Workspaces">${uiIcon("layers")}<span>Workspaces</span></button><button id="workspace-edit-sidebar" class="workspace-edit-launch" type="button" aria-label="Edit workspace" title="Edit workspace" hidden>${uiIcon("pencil")}<span>Edit workspace</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">${uiIcon("activity")}<span>Cluster status</span></button>${user.role === "administrator" ? `<button data-view="admin" title="Administration">${uiIcon("settings")}<span>Administration</span></button>` : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">${uiIcon("circle-user-round")}<span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">${uiIcon("log-out")}<span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
   const networkStatus = document.createElement("div");
   networkStatus.className = "network-status";
@@ -109,6 +112,7 @@ function startShell(user) {
   let workspaceFullscreenElementId = null;
   let workspaceFullscreenDismissedElementId = null;
   let workspaceSelectedElementId = null;
+  let workspaceRestoreDismissed = false;
   let cancelWorkspaceSnap = null;
   window.addEventListener("keydown", (event) => { if (event.key === "Escape") cancelWorkspaceSnap?.(); });
   let preferences = {};
@@ -246,7 +250,7 @@ function startShell(user) {
     document.querySelectorAll("[data-widget-date]").forEach((target) => { target.textContent = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" }); });
   }, 1000);
   window.addEventListener("pagehide", () => clearInterval(widgetTimer), { once: true });
-  const render = (name) => {
+  const render = (name, { skipWorkspaceLoad = false } = {}) => {
     parkWorkspaceFrames();
     if (name !== "workspaces" || !selectedWorkspace) workspaceFullscreenElementId = null;
     view.hidden = false;
@@ -276,11 +280,53 @@ function startShell(user) {
     if (name === "status") refresh();
     if (name === "admin") loadAdmin();
     if (name === "home") loadApps();
-    if (name === "workspaces") { loadApps(); loadWorkspaces(); }
+    if (name === "workspaces") { loadApps(); if (!skipWorkspaceLoad) loadWorkspaces(); }
     if (name === "profile") {
       document.querySelector("#profile-logout")?.addEventListener("click", () => document.querySelector("#logout").click());
       const layout = document.querySelector("#home-layout");
       if (layout) layout.value = preferences.homeLayout || "cards";
+    }
+  };
+  const clearWorkspaceDraftState = (workspaceId) => {
+    if (workspaceId !== undefined && workspaceId !== null) sessionStorage.removeItem(workspaceEditStorageKey(workspaceId));
+  };
+  const persistWorkspaceViewState = () => {
+    if (!selectedWorkspace) return;
+    sessionStorage.setItem(activeWorkspaceStorageKey, String(selectedWorkspace.id));
+    const key = workspaceEditStorageKey(selectedWorkspace.id);
+    if (!workspaceEditing || !workspaceDraft) {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    sessionStorage.setItem(key, JSON.stringify({
+      workspaceId: String(selectedWorkspace.id),
+      baseUpdatedAt: selectedWorkspace.updatedAt,
+      toolboxOpen: workspaceToolboxOpen,
+      selectedElementId: workspaceSelectedElementId,
+      draft: workspaceDraft,
+    }));
+  };
+  const restoreWorkspaceViewState = (workspace) => {
+    if (!workspace) return;
+    workspaceEditing = false;
+    workspaceToolboxOpen = false;
+    workspaceDraft = null;
+    workspaceSelectedElementId = null;
+    const key = workspaceEditStorageKey(workspace.id);
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key) || "null");
+      const layoutKey = saved?.draft?.editLayoutKey;
+      if (saved?.workspaceId !== String(workspace.id) || saved.baseUpdatedAt !== workspace.updatedAt
+        || !["layout", "mobileLayout"].includes(layoutKey) || !Array.isArray(saved.draft[layoutKey])) {
+        sessionStorage.removeItem(key);
+        return;
+      }
+      workspaceEditing = true;
+      workspaceToolboxOpen = saved.toolboxOpen === true;
+      workspaceDraft = saved.draft;
+      workspaceSelectedElementId = typeof saved.selectedElementId === "string" ? saved.selectedElementId : null;
+    } catch {
+      sessionStorage.removeItem(key);
     }
   };
   const remember = (item) => {
@@ -1169,11 +1215,20 @@ function startShell(user) {
   };
   document.querySelectorAll("nav button[data-view]").forEach((button) =>
     button.addEventListener("click", () => {
+      workspaceRestoreDismissed = true;
+      sessionStorage.removeItem(activeWorkspaceStorageKey);
       if (button.dataset.view === "workspaces") {
         selectedWorkspace = null;
         workspaceEditing = false;
         workspaceToolboxOpen = false;
         workspaceDraft = null;
+        workspaceSelectedElementId = null;
+      } else {
+        selectedWorkspace = null;
+        workspaceEditing = false;
+        workspaceToolboxOpen = false;
+        workspaceDraft = null;
+        workspaceSelectedElementId = null;
       }
       document
         .querySelectorAll("nav button[data-view]")
@@ -1201,6 +1256,7 @@ function startShell(user) {
       }
     }
     workspaceFullscreenDismissedElementId = null;
+    persistWorkspaceViewState();
     renderWorkspace("workspaces");
   });
   document
@@ -1214,6 +1270,11 @@ function startShell(user) {
   document.querySelector("#logout").addEventListener("click", async () => {
     sessionActive = false;
     workspaceLoadSequence += 1;
+    const editPrefix = `hanix-workspace-edit:${workspaceStorageScope}:`;
+    for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith(editPrefix)) sessionStorage.removeItem(key);
+    }
     try {
       const registration = await navigator.serviceWorker?.getRegistration();
       const subscription = await registration?.pushManager?.getSubscription();
@@ -1340,7 +1401,7 @@ function startShell(user) {
     const kind = action.dataset.workspaceAction;
     if (kind === "new") await createWorkspace();
     if (kind === "folder") await createWorkspaceFolder();
-    if (kind === "open") { selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === action.dataset.id); workspaceEditing = false; workspaceFullscreenElementId = null; render("workspaces"); }
+    if (kind === "open") { selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === action.dataset.id); restoreWorkspaceViewState(selectedWorkspace); workspaceFullscreenElementId = null; render("workspaces"); }
   });
   document.querySelector("#view").addEventListener("input", (event) => {
     if (!event.target.matches("[data-home-search]")) return;
@@ -1464,9 +1525,27 @@ function startShell(user) {
       frame.remove();
       workspaceFrames.delete(key);
     }
+    let restoredOnStartup = false;
     if (selectedWorkspace) selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === String(selectedWorkspace.id)) ?? null;
+    else if (!workspaceRestoreDismissed) {
+      const rememberedId = sessionStorage.getItem(activeWorkspaceStorageKey);
+      selectedWorkspace = rememberedId ? workspaceState.workspaces.find((item) => String(item.id) === rememberedId) ?? null : null;
+      if (selectedWorkspace) {
+        restoreWorkspaceViewState(selectedWorkspace);
+        restoredOnStartup = true;
+      } else if (rememberedId) {
+        sessionStorage.removeItem(activeWorkspaceStorageKey);
+        clearWorkspaceDraftState(rememberedId);
+      }
+    }
     document.querySelector("#view")?.classList.toggle("workspace-canvas-page", Boolean(selectedWorkspace));
     renderWorkspaceNavigation();
+    if (restoredOnStartup && selectedWorkspace) {
+      document.querySelectorAll("nav button[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === "workspaces"));
+      render("workspaces", { skipWorkspaceLoad: true });
+      await renderWorkspace("workspaces");
+      return;
+    }
     const cards = document.querySelector("#home-workspaces");
     if (cards) {
       cards.replaceChildren(...workspaceState.workspaces.map((workspace) => {
@@ -1510,7 +1589,7 @@ function startShell(user) {
     const button = document.createElement("button");
     button.type = "button"; button.className = "workspace-link"; button.innerHTML = '<span class="workspace-nav-icon workspace-folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3.75 5h5.12c.57 0 1.1.24 1.48.66L12 7.5h8.25A1.75 1.75 0 0 1 22 9.25v9A1.75 1.75 0 0 1 20.25 20H3.75A1.75 1.75 0 0 1 2 18.25V6.75A1.75 1.75 0 0 1 3.75 5Z" fill="currentColor"/><path d="M3.5 10h17" stroke="#000" stroke-opacity=".14" stroke-width="1" stroke-linecap="round"/></svg></span><span></span>'; button.lastElementChild.textContent = workspace.name; button.title = workspace.name; button.setAttribute("aria-label", `Open workspace ${workspace.name}`); button.style.setProperty("--workspace-color", workspace.color || "#7487a5");
     button.setAttribute("aria-current", String(selectedWorkspace?.id === workspace.id));
-    button.addEventListener("click", () => { selectedWorkspace = workspace; workspaceEditing = false; workspaceDraft = null; workspaceFullscreenDismissedElementId = null; document.querySelectorAll("nav button[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === "workspaces")); render("workspaces"); });
+    button.addEventListener("click", () => { selectedWorkspace = workspace; restoreWorkspaceViewState(workspace); workspaceFullscreenDismissedElementId = null; document.querySelectorAll("nav button[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === "workspaces")); render("workspaces"); });
     target.append(button);
   }
 
@@ -1577,7 +1656,7 @@ function startShell(user) {
     controls.replaceChildren(); editor.replaceChildren();
     const selector = document.createElement("select"); selector.setAttribute("aria-label", "Selected workspace");
     workspaceState.workspaces.forEach((workspace) => selector.add(new Option(workspace.name, workspace.id, false, selectedWorkspace?.id === workspace.id)));
-    selector.addEventListener("change", () => { selectedWorkspace = workspaceState.workspaces.find((workspace) => String(workspace.id) === selector.value); workspaceFullscreenElementId = null; renderWorkspace("workspaces"); });
+    selector.addEventListener("change", () => { selectedWorkspace = workspaceState.workspaces.find((workspace) => String(workspace.id) === selector.value); restoreWorkspaceViewState(selectedWorkspace); workspaceFullscreenElementId = null; renderWorkspace("workspaces"); });
     controls.append(selector);
     if (selectedWorkspace) {
       const folderSelect = document.createElement("select"); folderSelect.setAttribute("aria-label", "Workspace folder"); folderSelect.add(new Option("Unfiled", ""));
@@ -1736,8 +1815,10 @@ function startShell(user) {
     workspaceColor.addEventListener("input", () => {
       workspaceDraft.color = workspaceColor.value.toLowerCase();
       document.querySelectorAll(".workspace-link[aria-current=true]").forEach((link) => link.style.setProperty("--workspace-color", workspaceColor.value));
+      persistWorkspaceViewState();
     });
     target.querySelector("#workspace-edit-cancel").addEventListener("click", () => {
+      clearWorkspaceDraftState(selectedWorkspace.id);
       workspaceDraft = null; workspaceEditing = false; workspaceToolboxOpen = false;
       document.querySelector("#workspace-edit-sidebar").setAttribute("aria-pressed", "false");
       renderWorkspace(viewName);
@@ -1756,7 +1837,7 @@ function startShell(user) {
       const { editLayoutKey, ...savedDraft } = workspaceDraft;
       const result = await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(savedDraft) });
       if (!result.response.ok) { target.querySelector("#workspace-feedback").textContent = result.body.error || "Could not save workspace."; return; }
-      selectedWorkspace = result.body; workspaceDraft = null; workspaceEditing = false; workspaceToolboxOpen = false; await loadWorkspaces(); await renderWorkspace(viewName);
+      selectedWorkspace = result.body; clearWorkspaceDraftState(selectedWorkspace.id); workspaceDraft = null; workspaceEditing = false; workspaceToolboxOpen = false; await loadWorkspaces(); await renderWorkspace(viewName);
     });
     target.querySelector("#create-workspace").addEventListener("click", () => createWorkspace());
     target.querySelector("#rename-workspace").addEventListener("click", async () => {
@@ -1775,6 +1856,8 @@ function startShell(user) {
       }
       const result = await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "DELETE" });
       if (!result.response.ok) { actionDialog.querySelector("[role=status]").textContent = result.body.error || "Could not delete workspace."; return; }
+      clearWorkspaceDraftState(selectedWorkspace.id);
+      sessionStorage.removeItem(activeWorkspaceStorageKey);
       actionDialog.close(); selectedWorkspace = null; workspaceDraft = null; workspaceEditing = false; await loadWorkspaces();
     });
     target.querySelector("#add-widget-pane").addEventListener("click", () => openWorkspacePicker("widget", directory));
@@ -1918,6 +2001,7 @@ function startShell(user) {
       hideSnapChooser();
       await renderWorkspace(viewName);
     };
+    persistWorkspaceViewState();
   }
 
   async function loadRemoteWidget(element, target) {
