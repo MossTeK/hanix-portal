@@ -1769,14 +1769,14 @@ function startShell(user) {
         if (item.type === "widget") openWorkspacePicker("widget", directory, index, item);
         return;
       }
-      const updated = structuredClone(currentLayout);
+      let updated = structuredClone(currentLayout);
       if (action === "full") {
         updated[index].x = 0; updated[index].y = 0; updated[index].w = 12; updated[index].h = 8;
         if (item.type === "app") updated[index].displayMode = "canvas";
         workspaceFullscreenElementId = item.type === "app" ? item.id : null;
         workspaceFullscreenDismissedElementId = null;
       } else {
-        applyCanvasAction(updated, index, action, 48).forEach((next, position) => { updated[position] = next; });
+        updated = applyCanvasAction(updated, index, action, 48);
         workspaceFullscreenElementId = null;
         workspaceFullscreenDismissedElementId = item.type === "app" ? item.id : null;
       }
