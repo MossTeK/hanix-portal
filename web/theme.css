@@ -183,6 +183,10 @@ body.collapsed .workspace #apps,body.collapsed .frame-toolbar{left:var(--portal-
 #view.workspace-canvas-page .workspace-inspector-panel #rename-workspace,#view.workspace-canvas-page .workspace-inspector-panel #delete-workspace{grid-column:1/-1}
 #view.workspace-canvas-page .workspace-inspector-panel{grid-template-columns:1fr 1fr}
 #view.workspace-canvas-page .workspace-inspector-panel[hidden]{display:none}
+#view.workspace-canvas-page .workspace-pane.maximized.editing{position:fixed!important;inset:0 0 0 var(--portal-sidebar-width);z-index:110;width:auto!important;height:auto!important;min-height:0!important;max-height:none;border:0;border-radius:0;display:grid;grid-template-rows:minmax(0,1fr)}
+#view.workspace-canvas-page .workspace-pane.maximized.editing>header{display:none}
+#view.workspace-canvas-page .workspace-pane.maximized.editing>.pane-content{height:100%;min-height:0;overflow:hidden;padding:0}
+#view.workspace-canvas-page .workspace-pane.maximized.editing>.pane-content>iframe{width:100%;height:100%;min-height:0}
 #view.workspace-canvas-page{max-width:none!important;margin:0!important}
 #workspace-edit-sidebar[aria-pressed=true]{background:color-mix(in srgb,var(--blue),transparent 84%);border-color:color-mix(in srgb,var(--blue),transparent 50%);color:var(--text)}
 body.collapsed .workspace-nav>.nav-label,body.collapsed .workspace-folder-label span:last-child,body.collapsed .workspace-link span:last-child{display:none!important}

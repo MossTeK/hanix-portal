@@ -1153,8 +1153,17 @@ function startShell(user) {
   document.querySelector("#workspace-edit-sidebar").addEventListener("click", () => {
     if (!selectedWorkspace) return;
     if (workspaceEditing) { workspaceDraft = null; workspaceEditing = false; }
-    else { workspaceDraft = { ...structuredClone(selectedWorkspace), editLayoutKey: workspaceLayoutKey(selectedWorkspace, true) }; workspaceEditing = true; }
-    workspaceFullscreenElementId = null; workspaceFullscreenDismissedElementId = null;
+    else {
+      workspaceDraft = { ...structuredClone(selectedWorkspace), editLayoutKey: workspaceLayoutKey(selectedWorkspace, true) };
+      workspaceEditing = true;
+      const layout = draftWorkspaceLayout();
+      const selected = layout.find((item) => item.id === workspaceSelectedElementId) ?? layout.find((item) => item.type === "app");
+      if (selected?.type === "app") {
+        workspaceSelectedElementId = selected.id;
+        workspaceFullscreenElementId = selected.id;
+      }
+    }
+    workspaceFullscreenDismissedElementId = null;
     renderWorkspace("workspaces");
   });
   document
@@ -1652,6 +1661,8 @@ function startShell(user) {
         ? { id: `app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId: selected.id, ...position }
         : { id: `widget-${crypto.randomUUID().slice(0, 8)}`, type: "widget", widgetType: selected.id, config, ...position };
       workspaceSelectedElementId = element.id;
+      workspaceFullscreenElementId = element.type === "app" ? element.id : null;
+      workspaceFullscreenDismissedElementId = null;
       dialog.close();
       await saveWorkspace({ layout: [...currentLayout, element] });
     };
@@ -1665,8 +1676,11 @@ function startShell(user) {
     if (!target || !selectedWorkspace) return;
     const activeLayout = draftWorkspaceLayout();
     if (![...(selectedWorkspace.layout ?? []), ...(selectedWorkspace.mobileLayout ?? [])].some((element) => element.id === workspaceFullscreenElementId)) workspaceFullscreenElementId = null;
-    if (!workspaceEditing && !workspaceFullscreenElementId && activeLayout.length === 1 && activeLayout[0].type === "app" && (activeLayout[0].w < 6 || (activeLayout[0].w === 12 && activeLayout[0].h >= 8)) && workspaceFullscreenDismissedElementId !== activeLayout[0].id) workspaceFullscreenElementId = activeLayout[0].id;
-    document.querySelector("#view")?.classList.toggle("workspace-app-fullscreen", !workspaceEditing && Boolean(workspaceFullscreenElementId));
+    const onlyApp = activeLayout.length === 1 && activeLayout[0].type === "app" ? activeLayout[0] : null;
+    const intentionallyHalfScreen = onlyApp?.w === 6 && onlyApp.h >= 8;
+    const defaultOrFullCanvas = onlyApp && (onlyApp.w < 6 || (onlyApp.w === 6 && onlyApp.h <= 4) || (onlyApp.w === 12 && onlyApp.h >= 8));
+    if (!workspaceEditing && !workspaceFullscreenElementId && defaultOrFullCanvas && !intentionallyHalfScreen && workspaceFullscreenDismissedElementId !== onlyApp.id) workspaceFullscreenElementId = onlyApp.id;
+    document.querySelector("#view")?.classList.toggle("workspace-app-fullscreen", Boolean(workspaceFullscreenElementId));
     const editButton = document.querySelector("#workspace-edit-sidebar");
     editButton.hidden = false;
     editButton.setAttribute("aria-pressed", String(workspaceEditing));
@@ -1678,7 +1692,7 @@ function startShell(user) {
     const actionDialog = document.createElement("dialog"); actionDialog.className = "workspace-picker"; actionDialog.innerHTML = `<form><h2></h2><label>Workspace name<input name="name" maxlength="64" required></label><div class="workspace-picker-actions"><button type="button" data-action-cancel>Cancel</button><button type="submit"></button></div><p class="muted" role="status"></p></form>`; target.append(actionDialog);
     const title = target.querySelector("#workspace-title"); title.textContent = selectedWorkspace.name;
     target.querySelector("#workspace-edit-cancel").addEventListener("click", () => {
-      workspaceDraft = null; workspaceEditing = false; workspaceFullscreenElementId = null; workspaceFullscreenDismissedElementId = null;
+      workspaceDraft = null; workspaceEditing = false;
       document.querySelector("#workspace-edit-sidebar").setAttribute("aria-pressed", "false");
       renderWorkspace(viewName);
     });
@@ -1738,9 +1752,12 @@ function startShell(user) {
     selectedTools.querySelectorAll("[data-workspace-pane-action]").forEach((button) => { button.disabled = currentLayout.length === 0; });
     selectedElementSelect.addEventListener("change", () => {
       workspaceSelectedElementId = selectedElementSelect.value;
-      elements.querySelectorAll(".workspace-pane").forEach((pane) => pane.classList.toggle("is-selected", pane.dataset.workspaceIndex === String(currentLayout.findIndex((item) => item.id === workspaceSelectedElementId))));
       const chosen = currentLayout.find((item) => item.id === workspaceSelectedElementId);
+      workspaceFullscreenElementId = chosen?.type === "app" ? chosen.id : null;
+      workspaceFullscreenDismissedElementId = null;
+      elements.querySelectorAll(".workspace-pane").forEach((pane) => pane.classList.toggle("is-selected", pane.dataset.workspaceIndex === String(currentLayout.findIndex((item) => item.id === workspaceSelectedElementId))));
       selectedTools.querySelector('[data-workspace-pane-action="configure"]').disabled = chosen?.type !== "widget";
+      renderWorkspace(viewName);
     });
     selectedTools.querySelector('[data-workspace-pane-action="configure"]').disabled = currentLayout.find((item) => item.id === workspaceSelectedElementId)?.type !== "widget";
     selectedTools.querySelectorAll("[data-workspace-pane-action]").forEach((button) => button.addEventListener("click", async () => {
@@ -1753,20 +1770,32 @@ function startShell(user) {
         return;
       }
       const updated = structuredClone(currentLayout);
-      if (action === "full") { updated[index].x = 0; updated[index].y = 0; updated[index].w = 12; updated[index].h = 8; }
-      else applyCanvasAction(updated, index, action, 48).forEach((next, position) => { updated[position] = next; });
+      if (action === "full") {
+        updated[index].x = 0; updated[index].y = 0; updated[index].w = 12; updated[index].h = 8;
+        workspaceFullscreenElementId = item.type === "app" ? item.id : null;
+        workspaceFullscreenDismissedElementId = null;
+      } else {
+        applyCanvasAction(updated, index, action, 48).forEach((next, position) => { updated[position] = next; });
+        workspaceFullscreenElementId = null;
+        workspaceFullscreenDismissedElementId = item.type === "app" ? item.id : null;
+      }
       if (action === "remove") workspaceSelectedElementId = updated[Math.min(index, updated.length - 1)]?.id ?? null;
       await saveWorkspace({ layout: updated });
     }));
     elements.addEventListener("click", (event) => {
       const pane = event.target.closest(".workspace-pane");
       if (!workspaceEditing || !pane || !elements.contains(pane)) return;
+      if (event.target.closest("button, a, input, select, textarea")) return;
       workspaceSelectedElementId = currentLayout[Number(pane.dataset.workspaceIndex)]?.id ?? null;
       selectedElementSelect.value = workspaceSelectedElementId ?? "";
       elements.querySelectorAll(".workspace-pane").forEach((item) => item.classList.toggle("is-selected", item === pane));
+      const selected = currentLayout[Number(pane.dataset.workspaceIndex)];
+      workspaceFullscreenElementId = selected?.type === "app" ? selected.id : null;
+      workspaceFullscreenDismissedElementId = null;
+      renderWorkspace(viewName);
     });
     elements.replaceChildren(...currentLayout.map((element, index) => {
-      const isFullscreen = !workspaceEditing && workspaceFullscreenElementId === element.id;
+      const isFullscreen = workspaceFullscreenElementId === element.id;
       const appItem = element.type === "app" ? directory.find((item) => Number(item.id) === element.appId) : null;
       const label = element.type === "app" ? appItem?.name ?? "App unavailable" : element.widgetType;
       return renderCanvasPane(element, index, {
