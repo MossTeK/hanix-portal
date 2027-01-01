@@ -355,12 +355,14 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("heading", { name: "Home" }).waitFor();
       const defaultHome = await page.evaluate(async () => (await (await fetch("/api/preferences")).json()).homeDesktop ?? []);
       if (name === "staging") assert.equal(defaultHome.length, 1, "a newly initialized staging Home must have a compact clock/date workspace, not an auto-populated app grid");
-      else {
+      else if (diagnostics.assetAudit?.assetVersionsMatch) {
         const desktopCanvas = page.locator("#home-desktop-elements");
         if (await desktopCanvas.count()) {
           const observedHome = await desktopCanvas.locator(".home-desktop-pane").evaluateAll((panes) => panes.map((pane) => pane.dataset.elementId));
           assert.deepEqual(observedHome, defaultHome.map((item) => item.id), "production Home must render the user's saved elements in order without rewriting their layout");
         }
+      } else {
+        diagnostics.checks.push({ name: "production Home saved-layout rendering", passed: null, skipped: "the deployed static bundle predates this browser suite's candidate and is reported separately by the asset-version check" });
       }
       if (name === "staging") {
         assert.equal(defaultHome[0].type, "widget");
