@@ -263,7 +263,7 @@ async function runTarget(name, baseUrl) {
       assert.ok(assets.length >= 2, "the stylesheet and application script must be present");
       assert.ok(assets.every((asset) => asset.status === 200 && /no-store/i.test(asset.cacheControl || "")), "assets must load successfully without stale browser caching");
       diagnostics.staticAssets = assets;
-      await page.locator(".page-heading").screenshot({ path: join(output, "home-heading.png") });
+      await page.screenshot({ path: join(output, "home-sidebar-controls.png") });
     });
     await check("isolated staging application fixtures are available for Home acceptance", async () => {
       if (!localStaging() || !stagingMutationsEnabled) return;
@@ -523,24 +523,23 @@ async function runTarget(name, baseUrl) {
       diagnostics.checks.push({ name: "push opt-in, test delivery, and disable affect only this device", passed: null, skipped: "push delivery is verified against the deployed authenticated Portal only" });
     }
 
-    await check("Home heading remains visible inside its overflow boundary", async () => {
-      const visible = await page.locator(".home-heading h1").evaluate((heading) => {
-        const text = heading.firstChild;
-        const range = document.createRange();
-        range.setStart(text, 0);
-        range.setEnd(text, 1);
-        const glyph = range.getBoundingClientRect();
-        const bounds = { left: glyph.left, right: glyph.right, top: glyph.top, bottom: glyph.bottom };
-        for (let ancestor = heading.parentElement; ancestor; ancestor = ancestor.parentElement) {
-          const style = getComputedStyle(ancestor);
-          if (!/^(clip|hidden|scroll|auto)$/.test(style.overflowX) && !/^(clip|hidden|scroll|auto)$/.test(style.overflowY)) continue;
-          const clip = ancestor.getBoundingClientRect();
-          if (/^(clip|hidden|scroll|auto)$/.test(style.overflowX) && (bounds.left < clip.left || bounds.right > clip.right)) return false;
-          if (/^(clip|hidden|scroll|auto)$/.test(style.overflowY) && (bounds.top < clip.top || bounds.bottom > clip.bottom)) return false;
-        }
-        return glyph.width > 0 && glyph.height > 0 && bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
+    await check("Home has no top heading and keeps search, notifications, and editing in the sidebar", async () => {
+      assert.equal(await page.locator(".home-heading, #view > .page-heading").count(), 0, "Home must not render a top header");
+      for (const selector of ["[data-home-search-toggle]", "[data-home-notifications]", "#home-edit-sidebar"]) {
+        assert.equal(await page.locator(`.sidebar ${selector}`).count(), 1, `${selector} must live in the sidebar`);
+      }
+      await page.getByRole("button", { name: "Edit workspace", exact: true }).click();
+      assert.equal(await page.locator("#home-inspector").isVisible(), true, "sidebar editing control must open the Home toolbox");
+      await page.getByRole("button", { name: "Cancel edits" }).click();
+      assert.equal(await page.locator("#home-inspector").isVisible(), false, "cancel must close the Home toolbox");
+      const geometry = await page.evaluate(() => {
+        const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+        const canvas = document.querySelector("#view").getBoundingClientRect();
+        return { sidebarRight: sidebar.right, canvasLeft: canvas.left, canvasRight: canvas.right, viewportRight: innerWidth, canvasHeight: canvas.height, viewportHeight: innerHeight };
       });
-      assert.equal(visible, true, "the first letter of Home must not be clipped by the canvas overflow boundary");
+      assert.equal(geometry.canvasLeft, geometry.sidebarRight, `Home canvas must start at the live sidebar edge: ${JSON.stringify(geometry)}`);
+      assert.ok(geometry.canvasRight >= geometry.viewportRight - 1, `Home canvas must follow viewport width: ${JSON.stringify(geometry)}`);
+      assert.ok(geometry.canvasHeight >= geometry.viewportHeight, `Home canvas must follow viewport height: ${JSON.stringify(geometry)}`);
     });
 
     await check("Home editor builds live widgets and authorized embeds from an empty draft", async () => {
@@ -989,10 +988,13 @@ async function runTarget(name, baseUrl) {
           const rect = pane.getBoundingClientRect();
           const frame = pane.querySelector("iframe")?.getBoundingClientRect();
           const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
-          return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, viewportRight: document.documentElement.clientWidth };
+          const style = getComputedStyle(pane);
+          return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, viewportRight: document.documentElement.clientWidth, borderWidth: style.borderWidth, borderRadius: style.borderRadius };
         });
         diagnostics.workspaceSingleAppGeometry = onlyAppGeometry;
         assert.equal(onlyAppGeometry.left, onlyAppGeometry.sidebarRight, `a single-app workspace must start at the persistent sidebar: ${JSON.stringify(onlyAppGeometry)}`);
+        assert.equal(onlyAppGeometry.borderWidth, "0px", `normal workspace app must not render a card border: ${JSON.stringify(onlyAppGeometry)}`);
+        assert.equal(onlyAppGeometry.borderRadius, "0px", `normal workspace app must meet the canvas edges: ${JSON.stringify(onlyAppGeometry)}`);
         assert.equal(onlyAppGeometry.top, 0, `a single-app workspace must begin at the top of the page: ${JSON.stringify(onlyAppGeometry)}`);
         assert.ok(onlyAppGeometry.right >= onlyAppGeometry.viewportRight - 1 && onlyAppGeometry.bottom >= 940, `a single-app workspace must fill the usable canvas: ${JSON.stringify(onlyAppGeometry)}`);
         assert.equal(onlyAppGeometry.frameLeft, onlyAppGeometry.sidebarRight, `a single app frame must start beside the sidebar: ${JSON.stringify(onlyAppGeometry)}`);
@@ -1005,13 +1007,15 @@ async function runTarget(name, baseUrl) {
         const rect = pane.getBoundingClientRect();
         const frame = pane.querySelector("iframe")?.getBoundingClientRect();
         const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
-        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, viewportRight: document.documentElement.clientWidth, position: getComputedStyle(pane).position };
+          const style = getComputedStyle(pane);
+          return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, frameLeft: frame?.left, frameTop: frame?.top, frameRight: frame?.right, frameBottom: frame?.bottom, sidebarRight: sidebar.right, viewportRight: document.documentElement.clientWidth, position: style.position, border: style.border, borderRadius: style.borderRadius, boxShadow: style.boxShadow };
       });
       diagnostics.workspaceFullScreenGeometry = fullScreenGeometry;
       await page.screenshot({ path: join(output, "workspace-sidebar-app-fullscreen-1672x941.png") });
       assert.equal(fullScreenGeometry.left, fullScreenGeometry.sidebarRight, `fullscreen app must begin at the sidebar edge: ${JSON.stringify(fullScreenGeometry)}`);
       assert.equal(fullScreenGeometry.top, 0, `fullscreen app must reach the top edge: ${JSON.stringify(fullScreenGeometry)}`);
       assert.ok(fullScreenGeometry.right >= fullScreenGeometry.viewportRight - 1 && fullScreenGeometry.bottom >= 940, `fullscreen app must cover the whole usable canvas: ${JSON.stringify(fullScreenGeometry)}`);
+      assert.equal(fullScreenGeometry.boxShadow, "none", `normal fullscreen app must not retain an outline around the workspace: ${JSON.stringify(fullScreenGeometry)}`);
       assert.equal(fullScreenGeometry.frameLeft, fullScreenGeometry.sidebarRight, `the iframe itself must fill the area after the sidebar: ${JSON.stringify(fullScreenGeometry)}`);
       assert.ok(fullScreenGeometry.frameRight >= fullScreenGeometry.viewportRight - 1 && fullScreenGeometry.frameTop === 0 && fullScreenGeometry.frameBottom >= 940, `the embedded app must reach all usable canvas edges: ${JSON.stringify(fullScreenGeometry)}`);
       await page.getByRole("button", { name: "Restore pane", exact: true }).click();
@@ -1441,6 +1445,17 @@ async function runTarget(name, baseUrl) {
         assert.equal(mobileFull.sidebarVisible, true, "mobile full-page apps must leave Portal navigation visible");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "maximized mobile workspace must not overflow horizontally");
         await page.screenshot({ path: join(output, "workspace-fill-page-mobile-390x844.png") });
+        await page.setViewportSize({ width: 844, height: 390 });
+        const landscapeFull = await maximized.evaluate((element) => {
+          const pane = element.getBoundingClientRect();
+          const frame = element.querySelector("iframe").getBoundingClientRect();
+          const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+          return { left: pane.left, right: pane.right, bottom: pane.bottom, frameLeft: frame.left, frameRight: frame.right, frameBottom: frame.bottom, sidebarRight: sidebar.right, viewportWidth: innerWidth, viewportHeight: innerHeight };
+        });
+        diagnostics.landscapeFullScreenAppGeometry = landscapeFull;
+        assert.ok(landscapeFull.left === landscapeFull.sidebarRight && landscapeFull.right >= 843 && landscapeFull.bottom >= 389, `landscape full-screen canvas must follow the resized viewport: ${JSON.stringify(landscapeFull)}`);
+        assert.ok(landscapeFull.frameLeft === landscapeFull.sidebarRight && landscapeFull.frameRight >= 843 && landscapeFull.frameBottom >= 389, `landscape embedded app must follow the resized viewport: ${JSON.stringify(landscapeFull)}`);
+        await page.screenshot({ path: join(output, "workspace-fill-page-landscape-844x390.png") });
         await page.setViewportSize({ width: 1365, height: 900 });
         assert.equal(await normalRestore.isVisible(), true, "a saved full-page app must retain a visible restore control outside edit mode");
         await normalRestore.click();
