@@ -221,6 +221,7 @@ body.collapsed .workspace-nav-icon{display:inline-grid;place-items:center;min-wi
 .sidebar-home-tools{display:grid;grid-template-columns:1fr;gap:4px;margin:10px 0 12px;padding-top:10px;border-top:1px solid var(--line)}
 .sidebar-home-tools>button{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:9px 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;text-align:left;cursor:pointer}
 .sidebar-home-tools>button:hover,.sidebar-home-tools>button:focus-visible,.sidebar-home-tools>button[aria-pressed=true]{background:color-mix(in srgb,var(--blue),transparent 88%);border-color:color-mix(in srgb,var(--blue),transparent 65%);color:var(--text)}
+body.light .sidebar .sidebar-home-tools>button{color:#f2f2f2}
 .sidebar-home-tools .ui-icon{width:18px;height:18px;flex:none}
 .sidebar-home-tools>input{width:100%;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--text);font:inherit}
 .sidebar-home-tools>input[hidden],.sidebar-home-edit-actions[hidden]{display:none!important}

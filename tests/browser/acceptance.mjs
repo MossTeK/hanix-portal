@@ -392,6 +392,7 @@ async function runTarget(name, baseUrl) {
         if (width > 700) assert.notEqual(await page.locator("#home-app-list button span:last-child").first().evaluate((element) => getComputedStyle(element).display), "none", "desktop authorized-app labels must remain visible beside their icons");
         const layout = await page.evaluate(() => ({
           viewport: { width: innerWidth, height: innerHeight },
+          sidebarRight: document.querySelector(".sidebar").getBoundingClientRect().right,
           document: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight },
           bodyClass: document.body.className,
           heading: document.querySelector("h1")?.textContent?.trim() || "",
@@ -400,6 +401,7 @@ async function runTarget(name, baseUrl) {
         }));
         diagnostics.viewportAudit.push(layout);
         if (width === 390) {
+          assert.ok(layout.sidebarRight <= 76, `portrait layout must automatically compact the sidebar so the Home canvas remains usable: ${JSON.stringify(layout)}`);
           if (!(await page.locator("#home-app-list").isHidden())) await page.getByRole("button", { name: "Collapse authorized apps" }).click();
           const appToggle = page.getByRole("button", { name: "Expand authorized apps" });
           assert.equal(await appToggle.isVisible(), true, "mobile users must be able to expand the Home application list");
@@ -925,10 +927,10 @@ async function runTarget(name, baseUrl) {
       assert.deepEqual(brandPaths, ["/assets/brand/mark.svg", "/assets/brand/wordmark.svg"], "brand artwork must stay visible on the dark navigation rail in either theme");
       const contrast = await page.evaluate(() => ({
         navigation: getComputedStyle(document.querySelector(".sidebar nav>button")).color,
-        search: getComputedStyle(document.querySelector(".home-header-tools button")).color,
+        search: getComputedStyle(document.querySelector(".sidebar-home-tools [data-home-notifications]")).color,
       }));
       assert.equal(contrast.navigation, "rgb(194, 194, 194)", "light theme navigation labels must remain readable on the dark rail");
-      assert.equal(contrast.search, "rgb(242, 242, 242)", "light theme header icons must remain readable on the dark header");
+      assert.equal(contrast.search, "rgb(242, 242, 242)", "light theme sidebar controls must remain readable on the dark rail");
       await page.getByRole("button", { name: "Toggle theme" }).click();
       await page.waitForFunction(() => !document.body.classList.contains("light"));
       await page.waitForFunction(async () => (await (await fetch("/api/preferences")).json()).theme === "dark");
@@ -1551,6 +1553,7 @@ async function runTarget(name, baseUrl) {
       await page.getByRole("button", { name: /Cluster status/ }).click();
       await page.getByText("Telemetry unavailable; retaining the last observation and retrying.").waitFor();
       await page.unroute("**/api/status");
+      await page.unroute("**/api/apps");
       await page.locator('button[data-view="home"]').click();
       await page.locator("#home-recent-apps").waitFor({ state: "visible" });
       await page.route("**/api/apps", (route) => route.fulfill({ status: 503, body: "{}", contentType: "application/json" }));
@@ -1559,6 +1562,7 @@ async function runTarget(name, baseUrl) {
       await page.waitForTimeout(300);
       await page.unroute("**/api/apps");
       await page.locator('button[data-view="home"]').click();
+      await page.locator("#home-recent-apps").waitFor({ state: "visible" });
     });
 
   } catch (error) {

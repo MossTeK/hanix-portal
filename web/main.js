@@ -125,6 +125,7 @@ function startShell(user) {
   let homeEditing = false;
   let homeDraft = null;
   let homeEditingLayoutKey = "homeDesktop";
+  let preferredSidebarCollapsed = false;
   let homePickerKind = "app";
   let homeConfiguredIndex = -1;
   let draggedHomeIndex = -1;
@@ -1178,9 +1179,12 @@ function startShell(user) {
     makeGroup("Widgets", widgetItems, "widget");
     if (!apps.length && !widgetItems.length) { const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = query ? "No matching Home elements." : "No elements are available in this category."; target.append(empty); }
   }
-  const setCollapsed = (value) => {
+  const setCollapsed = (value, persist = true) => {
     document.body.classList.toggle("collapsed", value);
-    localStorage.setItem("hanix-sidebar-collapsed", String(value));
+    if (persist) {
+      preferredSidebarCollapsed = value;
+      localStorage.setItem("hanix-sidebar-collapsed", String(value));
+    }
     const control = document.querySelector("#collapse");
     control.innerHTML = uiIcon(value ? "chevron-right" : "chevron-left");
     control.setAttribute("aria-label", value ? "Expand sidebar" : "Collapse sidebar");
@@ -1499,8 +1503,11 @@ function startShell(user) {
     if (element.y + element.h > 48) { document.querySelector("#home-desktop-feedback").textContent = "The Home canvas is full. Remove an element or make room first."; return; }
     if (await saveHomeDesktop([...layout, element])) document.querySelector("#home-element-picker").close();
   });
+  const sidebarBreakpoint = window.matchMedia("(max-width: 700px)");
   const savedSidebarCollapsed = localStorage.getItem("hanix-sidebar-collapsed");
-  setCollapsed(savedSidebarCollapsed === null ? window.matchMedia("(max-width: 700px)").matches : savedSidebarCollapsed === "true");
+  preferredSidebarCollapsed = savedSidebarCollapsed === "true";
+  setCollapsed(sidebarBreakpoint.matches || preferredSidebarCollapsed, false);
+  sidebarBreakpoint.addEventListener("change", (event) => setCollapsed(event.matches || preferredSidebarCollapsed, false));
   request("/api/preferences").then(async (result) => {
     if (!sessionActive) return;
     preferences = result.response.ok ? result.body : {};
