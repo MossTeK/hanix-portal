@@ -81,7 +81,7 @@ function formatBytes(value) {
 
 function startShell(user) {
   const uiIcon = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="/assets/ui/sprite.svg#${name}"></use></svg>`;
-  app.innerHTML = `<aside class="sidebar"><div class="brand"><img class="brand-mark" src="/assets/brand/mark.svg" alt=""><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${uiIcon("panel-left-close")}</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">${uiIcon("house")}<span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">${uiIcon("chevron-down")}</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><button data-view="workspaces" title="Workspaces">${uiIcon("layers")}<span>Workspaces</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">${uiIcon("activity")}<span>Cluster status</span></button>${user.role === "administrator" ? `<button data-view="admin" title="Administration">${uiIcon("settings")}<span>Administration</span></button>` : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">${uiIcon("circle-user-round")}<span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">${uiIcon("log-out")}<span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
+  app.innerHTML = `<aside class="sidebar"><div class="brand"><img class="brand-mark" src="/assets/brand/mark.svg" alt=""><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${uiIcon("panel-left-close")}</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">${uiIcon("house")}<span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">${uiIcon("chevron-down")}</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><button data-view="workspaces" title="Workspaces">${uiIcon("layers")}<span>Workspaces</span></button><button id="workspace-edit-sidebar" class="workspace-edit-launch" type="button" aria-label="Edit workspace" title="Edit workspace" hidden>${uiIcon("pencil")}<span>Edit workspace</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">${uiIcon("activity")}<span>Cluster status</span></button>${user.role === "administrator" ? `<button data-view="admin" title="Administration">${uiIcon("settings")}<span>Administration</span></button>` : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">${uiIcon("circle-user-round")}<span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">${uiIcon("log-out")}<span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
   const networkStatus = document.createElement("div");
   networkStatus.className = "network-status";
   networkStatus.setAttribute("role", "status");
@@ -106,6 +106,8 @@ function startShell(user) {
   let workspaceEditing = false;
   let workspaceDraft = null;
   let workspaceFullscreenElementId = null;
+  let workspaceFullscreenDismissedElementId = null;
+  let workspaceSelectedElementId = null;
   let preferences = {};
   let applicationDirectory = [];
   let registryIconAssets = new Map();
@@ -246,6 +248,11 @@ function startShell(user) {
     view.hidden = false;
     apps.hidden = true;
     view.classList.toggle("workspace-canvas-page", name === "workspaces" && Boolean(selectedWorkspace));
+    const workspaceEditButton = document.querySelector("#workspace-edit-sidebar");
+    workspaceEditButton.hidden = name !== "workspaces" || !selectedWorkspace;
+    workspaceEditButton.setAttribute("aria-pressed", String(name === "workspaces" && workspaceEditing));
+    workspaceEditButton.title = workspaceEditing ? "Close workspace editor" : "Edit workspace";
+    workspaceEditButton.setAttribute("aria-label", workspaceEditing ? "Close workspace editor" : "Edit workspace");
     view.innerHTML =
         name === "status"
         ? `<div class="page-heading"><p class="eyebrow">OPERATIONS</p><h1>Cluster status</h1><p id="status-live-state" class="muted">Connecting to live telemetry…</p></div><div class="card"><p class="eyebrow">NODES</p><div id="status-cards" class="status-grid" aria-live="polite">Loading…</div></div><div class="card"><p class="eyebrow">INFRASTRUCTURE</p><div id="infra-cards" class="status-grid" aria-live="polite">Loading…</div></div><div class="card"><p class="eyebrow">APPLICATIONS</p><div id="app-status-cards" class="status-grid" aria-live="polite">Loading…</div></div><div id="snapshot" hidden aria-live="polite"></div>`
@@ -962,6 +969,7 @@ function startShell(user) {
     if (action === "smaller") { current.w = Math.max(1, current.w - 1); current.h = Math.max(1, current.h - 1); }
     if (action === "larger") { current.w = Math.min(12 - current.x, current.w + 1); current.h = Math.min(maxRows - current.y, current.h + 1); }
     if (action === "half") { current.x = current.x < 6 ? 0 : 6; current.w = 6; current.h = Math.max(8, current.h); }
+    if (action === "full") { current.x = 0; current.y = 0; current.w = 12; current.h = maxRows; }
     if (action === "title-bar") current.showTitleBar = current.showTitleBar === false;
     return updated;
   }
@@ -971,6 +979,7 @@ function startShell(user) {
     pane.className = `workspace-pane${element.type === "app" ? " app-pane" : ""}${editing ? " editing" : ""}${fullscreen ? " maximized" : ""}${!editing && element.showTitleBar === false && !fullscreen ? " no-title-bar" : ""}${className ? ` ${className}` : ""}`;
     pane.draggable = editing;
     pane.dataset[indexAttribute] = String(index);
+    pane.dataset.elementId = element.id;
     pane.style.gridColumn = fullscreen ? "1 / -1" : `${element.x + 1} / span ${element.w}`;
     pane.style.gridRow = fullscreen ? "1 / span 4" : `${element.y + 1} / span ${element.h}`;
     const showHeader = editing || element.showTitleBar !== false || fullscreen;
@@ -1083,7 +1092,7 @@ function startShell(user) {
     document.body.classList.toggle("collapsed", value);
     localStorage.setItem("hanix-sidebar-collapsed", String(value));
     const control = document.querySelector("#collapse");
-    control.textContent = value ? "›" : "‹";
+    control.innerHTML = uiIcon(value ? "chevron-right" : "chevron-left");
     control.setAttribute("aria-label", value ? "Expand sidebar" : "Collapse sidebar");
     control.title = value ? "Expand sidebar" : "Collapse sidebar";
   };
@@ -1141,6 +1150,13 @@ function startShell(user) {
     .addEventListener("click", () =>
       setCollapsed(!document.body.classList.contains("collapsed")),
     );
+  document.querySelector("#workspace-edit-sidebar").addEventListener("click", () => {
+    if (!selectedWorkspace) return;
+    if (workspaceEditing) { workspaceDraft = null; workspaceEditing = false; }
+    else { workspaceDraft = { ...structuredClone(selectedWorkspace), editLayoutKey: workspaceLayoutKey(selectedWorkspace, true) }; workspaceEditing = true; }
+    workspaceFullscreenElementId = null; workspaceFullscreenDismissedElementId = null;
+    renderWorkspace("workspaces");
+  });
   document
     .querySelector("#theme")
     .addEventListener("click", async () =>
@@ -1432,7 +1448,7 @@ function startShell(user) {
     }
     const appendGroup = (group, depth = 0) => {
       const expanded = !collapsedFolders.has(group.id);
-      const heading = document.createElement("button"); heading.type = "button"; heading.className = "workspace-folder-label"; heading.style.paddingLeft = `${12 + depth * 12}px`; heading.textContent = `${expanded ? "▾" : "▸"} ${group.name}`; heading.setAttribute("aria-expanded", String(expanded));
+      const heading = document.createElement("button"); heading.type = "button"; heading.className = "workspace-folder-label"; heading.style.paddingLeft = `${12 + depth * 12}px`; heading.innerHTML = `<span class="workspace-nav-icon" aria-hidden="true">${expanded ? "▾" : "▸"}</span><span></span>`; heading.lastElementChild.textContent = group.name; heading.setAttribute("aria-expanded", String(expanded));
       heading.addEventListener("click", () => { if (expanded) collapsedFolders.add(group.id); else collapsedFolders.delete(group.id); renderWorkspaceNavigation(); }); target.append(heading);
       if (expanded) {
         for (const child of workspaceState.groups.filter((item) => item.parentId === group.id)) appendGroup(child, depth + 1);
@@ -1445,9 +1461,9 @@ function startShell(user) {
 
   function appendWorkspaceLink(target, workspace) {
     const button = document.createElement("button");
-    button.type = "button"; button.className = "workspace-link"; button.textContent = `▱ ${workspace.name}`; button.title = workspace.name; button.setAttribute("aria-label", `Open workspace ${workspace.name}`);
+    button.type = "button"; button.className = "workspace-link"; button.innerHTML = '<span class="workspace-nav-icon" aria-hidden="true">▱</span><span></span>'; button.lastElementChild.textContent = workspace.name; button.title = workspace.name; button.setAttribute("aria-label", `Open workspace ${workspace.name}`);
     button.setAttribute("aria-current", String(selectedWorkspace?.id === workspace.id));
-    button.addEventListener("click", () => { selectedWorkspace = workspace; workspaceEditing = false; workspaceDraft = null; document.querySelectorAll("nav button[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === "workspaces")); render("workspaces"); });
+    button.addEventListener("click", () => { selectedWorkspace = workspace; workspaceEditing = false; workspaceDraft = null; workspaceFullscreenDismissedElementId = null; document.querySelectorAll("nav button[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === "workspaces")); render("workspaces"); });
     target.append(button);
   }
 
@@ -1634,6 +1650,7 @@ function startShell(user) {
       const element = selected.type === "app"
         ? { id: `app-${crypto.randomUUID().slice(0, 8)}`, type: "app", appId: selected.id, ...position }
         : { id: `widget-${crypto.randomUUID().slice(0, 8)}`, type: "widget", widgetType: selected.id, config, ...position };
+      workspaceSelectedElementId = element.id;
       dialog.close();
       await saveWorkspace({ layout: [...currentLayout, element] });
     };
@@ -1645,26 +1662,26 @@ function startShell(user) {
   async function renderWorkspace(viewName) {
     const target = document.querySelector("#workspace-editor");
     if (!target || !selectedWorkspace) return;
+    const activeLayout = draftWorkspaceLayout();
     if (![...(selectedWorkspace.layout ?? []), ...(selectedWorkspace.mobileLayout ?? [])].some((element) => element.id === workspaceFullscreenElementId)) workspaceFullscreenElementId = null;
+    if (!workspaceEditing && !workspaceFullscreenElementId && activeLayout.length === 1 && activeLayout[0].type === "app" && (activeLayout[0].w < 6 || (activeLayout[0].w === 12 && activeLayout[0].h >= 8)) && workspaceFullscreenDismissedElementId !== activeLayout[0].id) workspaceFullscreenElementId = activeLayout[0].id;
     document.querySelector("#view")?.classList.toggle("workspace-app-fullscreen", !workspaceEditing && Boolean(workspaceFullscreenElementId));
+    const editButton = document.querySelector("#workspace-edit-sidebar");
+    editButton.hidden = false;
+    editButton.setAttribute("aria-pressed", String(workspaceEditing));
+    editButton.title = workspaceEditing ? "Close workspace editor" : "Edit workspace";
+    editButton.setAttribute("aria-label", editButton.title);
     const directory = applicationDirectory.length ? applicationDirectory : (await request("/api/apps")).body.filter((item) => item.launchable !== false && !isPortalCatalogEntry(item));
     applicationDirectory = directory;
-    target.innerHTML = `<div class="workspace-edit-layout${workspaceEditing ? " editing" : ""}"><section class="workspace-main"><div class="workspace-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="workspace-title"></h2></div><div class="workspace-actions"><button id="workspace-directory" type="button">All workspaces</button><button id="workspace-edit-toggle" type="button" aria-pressed="${workspaceEditing}">${workspaceEditing ? "Cancel edits" : "Edit workspace"}</button><button id="workspace-add-element" type="button" ${workspaceEditing ? "" : "hidden"}>+ Add element</button><button id="workspace-save-layout" type="button" ${workspaceEditing ? "" : "hidden"}>Save layout</button></div></div><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p></section><aside id="workspace-inspector" class="workspace-inspector" aria-label="Workspace editor" ${workspaceEditing ? "" : "hidden"}><div class="workspace-inspector-heading"><h2>Add element</h2><p>Browse authorized apps and supported widgets for this workspace.</p></div><div class="workspace-inspector-tabs" role="tablist" aria-label="Workspace editor sections"><button type="button" role="tab" aria-selected="true" aria-controls="workspace-inspector-elements" data-workspace-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" aria-controls="workspace-inspector-layout" data-workspace-tab="layout">Layout</button></div><label class="workspace-inspector-search">Search elements<input id="workspace-inspector-search" type="search" placeholder="Search apps and widgets…" autocomplete="off"></label><section id="workspace-inspector-elements" class="workspace-inspector-panel"><button id="add-app-pane" class="workspace-library-card" type="button"><strong>Applications</strong><span>Add an authorized HaNix application</span></button><button id="add-widget-pane" class="workspace-library-card" type="button"><strong>Widgets</strong><span>Add a supported workspace widget</span></button></section><section id="workspace-inspector-layout" class="workspace-inspector-panel" hidden><p class="muted">Workspace settings</p><button id="rename-workspace" type="button">Rename workspace</button><button id="delete-workspace" class="danger" type="button">Delete workspace</button></section></aside></div><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog>`;
+    target.innerHTML = `<div class="workspace-edit-layout${workspaceEditing ? " editing" : ""}"><section class="workspace-main"><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p></section><aside id="workspace-inspector" class="workspace-inspector" aria-label="Workspace editor" ${workspaceEditing ? "" : "hidden"}><div class="workspace-toolbox-heading"><div><p class="eyebrow">WORKSPACE TOOLS</p><h2 id="workspace-title"></h2></div><button id="workspace-toolbox-close" type="button" aria-label="Close workspace editor" title="Close workspace editor">×</button></div><div class="workspace-toolbox-actions"><button id="workspace-edit-cancel" type="button">Cancel edits</button><button id="workspace-save-layout" type="button">Save layout</button></div><div class="workspace-inspector-tabs" role="tablist" aria-label="Workspace editor sections"><button type="button" role="tab" aria-selected="true" aria-controls="workspace-inspector-elements" data-workspace-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" aria-controls="workspace-inspector-layout" data-workspace-tab="layout">Workspace</button></div><label class="workspace-inspector-search">Search elements<input id="workspace-inspector-search" type="search" placeholder="Search apps and widgets…" autocomplete="off"></label><section id="workspace-inspector-elements" class="workspace-inspector-panel"><button id="add-app-pane" class="workspace-library-card" type="button"><strong>Applications</strong><span>Add an authorized HaNix application</span></button><button id="add-widget-pane" class="workspace-library-card" type="button"><strong>Widgets</strong><span>Add a supported workspace widget</span></button></section><section id="workspace-inspector-layout" class="workspace-inspector-panel" hidden><button id="rename-workspace" type="button">Rename workspace</button><button id="delete-workspace" class="danger" type="button">Delete workspace</button></section></aside></div><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog>`;
     const actionDialog = document.createElement("dialog"); actionDialog.className = "workspace-picker"; actionDialog.innerHTML = `<form><h2></h2><label>Workspace name<input name="name" maxlength="64" required></label><div class="workspace-picker-actions"><button type="button" data-action-cancel>Cancel</button><button type="submit"></button></div><p class="muted" role="status"></p></form>`; target.append(actionDialog);
     const title = target.querySelector("#workspace-title"); title.textContent = selectedWorkspace.name;
-    target.querySelector("#workspace-directory").addEventListener("click", () => {
-      selectedWorkspace = null; workspaceEditing = false; workspaceDraft = null;
-      workspaceFullscreenElementId = null;
-      document.querySelector("#view")?.classList.remove("workspace-canvas-page", "workspace-app-fullscreen");
-      render("workspaces");
-    });
-    target.querySelector("#workspace-edit-toggle").addEventListener("click", () => {
-      if (workspaceEditing) { workspaceDraft = null; workspaceEditing = false; }
-      else { workspaceDraft = { ...structuredClone(selectedWorkspace), editLayoutKey: workspaceLayoutKey(selectedWorkspace, true) }; workspaceEditing = true; }
-      workspaceFullscreenElementId = null;
+    target.querySelector("#workspace-edit-cancel").addEventListener("click", () => {
+      workspaceDraft = null; workspaceEditing = false; workspaceFullscreenElementId = null; workspaceFullscreenDismissedElementId = null;
+      document.querySelector("#workspace-edit-sidebar").setAttribute("aria-pressed", "false");
       renderWorkspace(viewName);
     });
-    target.querySelector("#workspace-add-element").addEventListener("click", () => target.querySelector("#workspace-inspector-search").focus());
+    target.querySelector("#workspace-toolbox-close").addEventListener("click", () => target.querySelector("#workspace-edit-cancel").click());
     target.querySelectorAll("[data-workspace-tab]").forEach((tab) => tab.addEventListener("click", () => {
       target.querySelectorAll("[data-workspace-tab]").forEach((item) => item.setAttribute("aria-selected", String(item === tab)));
       target.querySelectorAll(".workspace-inspector-panel").forEach((panel) => { panel.hidden = panel.id !== `workspace-inspector-${tab.dataset.workspaceTab}`; });
@@ -1702,6 +1719,51 @@ function startShell(user) {
     target.querySelector("#add-app-pane").addEventListener("click", () => openWorkspacePicker("app", directory));
     const elements = target.querySelector("#workspace-elements");
     const currentLayout = draftWorkspaceLayout();
+    if (!currentLayout.some((element) => element.id === workspaceSelectedElementId)) workspaceSelectedElementId = currentLayout[0]?.id ?? null;
+    const selectedTools = document.createElement("section");
+    selectedTools.className = "workspace-selected-tools";
+    selectedTools.setAttribute("aria-label", "Selected workspace element controls");
+    selectedTools.innerHTML = '<h3>Selected element</h3><label class="workspace-inspector-search">Choose an app or widget<select id="workspace-selected-element" aria-label="Selected workspace element"></select></label><div class="workspace-selected-actions"><button type="button" data-workspace-pane-action="up">Move earlier</button><button type="button" data-workspace-pane-action="down">Move later</button><button type="button" data-workspace-pane-action="smaller">Smaller</button><button type="button" data-workspace-pane-action="larger">Larger</button><button type="button" data-workspace-pane-action="half">Half screen</button><button type="button" data-workspace-pane-action="full">Full canvas</button><button type="button" data-workspace-pane-action="title-bar">Toggle title</button><button type="button" data-workspace-pane-action="configure">Configure widget</button><button type="button" class="danger" data-workspace-pane-action="remove">Remove element</button></div>';
+    target.querySelector(".workspace-toolbox-actions").after(selectedTools);
+    const selectedElementSelect = selectedTools.querySelector("#workspace-selected-element");
+    for (const item of currentLayout) {
+      const app = item.type === "app" ? directory.find((entry) => Number(entry.id) === Number(item.appId)) : null;
+      const option = document.createElement("option"); option.value = item.id;
+      option.textContent = item.type === "app" ? app?.name ?? "Unavailable app" : ({ clock: "Clock", notifications: "Service notifications", rss: "RSS", calendar: "Calendar", grafana: "Grafana panel", cluster: "Cluster status" }[item.widgetType] ?? "Widget");
+      selectedElementSelect.append(option);
+    }
+    if (workspaceSelectedElementId) selectedElementSelect.value = workspaceSelectedElementId;
+    selectedElementSelect.disabled = currentLayout.length === 0;
+    selectedTools.querySelectorAll("[data-workspace-pane-action]").forEach((button) => { button.disabled = currentLayout.length === 0; });
+    selectedElementSelect.addEventListener("change", () => {
+      workspaceSelectedElementId = selectedElementSelect.value;
+      elements.querySelectorAll(".workspace-pane").forEach((pane) => pane.classList.toggle("is-selected", pane.dataset.workspaceIndex === String(currentLayout.findIndex((item) => item.id === workspaceSelectedElementId))));
+      const chosen = currentLayout.find((item) => item.id === workspaceSelectedElementId);
+      selectedTools.querySelector('[data-workspace-pane-action="configure"]').disabled = chosen?.type !== "widget";
+    });
+    selectedTools.querySelector('[data-workspace-pane-action="configure"]').disabled = currentLayout.find((item) => item.id === workspaceSelectedElementId)?.type !== "widget";
+    selectedTools.querySelectorAll("[data-workspace-pane-action]").forEach((button) => button.addEventListener("click", async () => {
+      const index = currentLayout.findIndex((item) => item.id === workspaceSelectedElementId);
+      if (index < 0) return;
+      const item = currentLayout[index];
+      const action = button.dataset.workspacePaneAction;
+      if (action === "configure") {
+        if (item.type === "widget") openWorkspacePicker("widget", directory, index, item);
+        return;
+      }
+      const updated = structuredClone(currentLayout);
+      if (action === "full") { updated[index].x = 0; updated[index].y = 0; updated[index].w = 12; updated[index].h = 8; }
+      else applyCanvasAction(updated, index, action, 48).forEach((next, position) => { updated[position] = next; });
+      if (action === "remove") workspaceSelectedElementId = updated[Math.min(index, updated.length - 1)]?.id ?? null;
+      await saveWorkspace({ layout: updated });
+    }));
+    elements.addEventListener("click", (event) => {
+      const pane = event.target.closest(".workspace-pane");
+      if (!workspaceEditing || !pane || !elements.contains(pane)) return;
+      workspaceSelectedElementId = currentLayout[Number(pane.dataset.workspaceIndex)]?.id ?? null;
+      selectedElementSelect.value = workspaceSelectedElementId ?? "";
+      elements.querySelectorAll(".workspace-pane").forEach((item) => item.classList.toggle("is-selected", item === pane));
+    });
     elements.replaceChildren(...currentLayout.map((element, index) => {
       const isFullscreen = !workspaceEditing && workspaceFullscreenElementId === element.id;
       const appItem = element.type === "app" ? directory.find((item) => Number(item.id) === element.appId) : null;
@@ -1710,7 +1772,7 @@ function startShell(user) {
         grid: elements, editing: workspaceEditing, indexAttribute: "workspaceIndex", getLayout: draftWorkspaceLayout,
         commit: (layout) => saveWorkspace({ layout }), label, fullscreen: isFullscreen, allowFullscreen: true,
         onAction: async (action, itemIndex, item) => {
-          if (action === "fullscreen") { workspaceFullscreenElementId = isFullscreen ? null : item.id; await renderWorkspace(viewName); return; }
+          if (action === "fullscreen") { workspaceFullscreenElementId = isFullscreen ? null : item.id; workspaceFullscreenDismissedElementId = isFullscreen ? item.id : null; await renderWorkspace(viewName); return; }
           if (action === "configure") { openWorkspacePicker("widget", directory, itemIndex, item); return; }
           await saveWorkspace({ layout: applyCanvasAction(draftWorkspaceLayout(), itemIndex, action, 48) });
         },
@@ -1721,6 +1783,7 @@ function startShell(user) {
         },
       });
     }));
+    elements.querySelectorAll(".workspace-pane").forEach((pane) => pane.classList.toggle("is-selected", currentLayout[Number(pane.dataset.workspaceIndex)]?.id === workspaceSelectedElementId));
     elements.ondragstart = (event) => {
       const pane = event.target.closest(".workspace-pane[draggable=true]");
       if (!workspaceEditing || !pane) return;
