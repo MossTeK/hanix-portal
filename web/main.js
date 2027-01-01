@@ -84,7 +84,7 @@ function startShell(user) {
   const workspaceStorageScope = encodeURIComponent(String(user.id ?? user.username));
   const activeWorkspaceStorageKey = `hanix-active-workspace:${workspaceStorageScope}`;
   const workspaceEditStorageKey = (id) => `hanix-workspace-edit:${workspaceStorageScope}:${id}`;
-  app.innerHTML = `<aside class="sidebar"><div class="brand"><img class="brand-mark" src="/assets/brand/mark.svg" alt=""><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${uiIcon("panel-left-close")}</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">${uiIcon("house")}<span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">${uiIcon("chevron-down")}</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><button data-view="workspaces" title="Workspaces">${uiIcon("layers")}<span>Workspaces</span></button><button id="workspace-edit-sidebar" class="workspace-edit-launch" type="button" aria-label="Edit workspace" title="Edit workspace" hidden>${uiIcon("pencil")}<span>Edit workspace</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">${uiIcon("activity")}<span>Cluster status</span></button>${user.role === "administrator" ? `<button data-view="admin" title="Administration">${uiIcon("settings")}<span>Administration</span></button>` : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">${uiIcon("circle-user-round")}<span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">${uiIcon("log-out")}<span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main>`;
+  app.innerHTML = `<aside class="sidebar"><div class="brand"><img class="brand-mark" src="/assets/brand/mark.svg" alt=""><img class="brand-wordmark" src="/assets/brand/wordmark.svg" alt="HaNix"><button id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${uiIcon("panel-left-close")}</button></div><nav aria-label="Primary navigation"><div class="home-navigation"><button class="active" data-view="home" title="Home">${uiIcon("house")}<span>Home</span></button><button id="home-apps-toggle" aria-expanded="false" aria-controls="home-app-list" aria-label="Expand authorized apps" title="Expand authorized apps">${uiIcon("chevron-down")}</button><div id="home-app-list" role="group" aria-label="Authorized apps" hidden></div></div><div class="sidebar-home-tools"><button type="button" data-home-search-toggle aria-label="Search applications" title="Search applications">${uiIcon("search")}<span>Search</span></button><input type="search" data-home-search placeholder="Search applications" aria-label="Search applications" hidden><button type="button" data-home-notifications aria-label="Notification settings" title="Notification settings">${uiIcon("bell")}<span>Notifications</span></button><button id="home-edit-sidebar" type="button" data-home-edit aria-pressed="false" aria-label="Edit workspace" title="Edit workspace" hidden>${uiIcon("pencil")}<span>Edit workspace</span></button><div class="sidebar-home-edit-actions" hidden></div></div><button data-view="workspaces" title="Workspaces">${uiIcon("layers")}<span>Workspaces</span></button><button id="workspace-edit-sidebar" class="workspace-edit-launch" type="button" aria-label="Edit workspace" title="Edit workspace" hidden>${uiIcon("pencil")}<span>Edit workspace</span></button><div id="workspace-nav" class="workspace-nav"></div><button data-view="status" title="Cluster status">${uiIcon("activity")}<span>Cluster status</span></button>${user.role === "administrator" ? `<button data-view="admin" title="Administration">${uiIcon("settings")}<span>Administration</span></button>` : ""}</nav><div class="account"><button id="theme" aria-label="Toggle theme" title="Toggle theme">◐ <span>Theme</span></button><button id="profile" aria-label="Open profile" title="Open profile">${uiIcon("circle-user-round")}<span>${user.username}</span></button><button id="logout" aria-label="Sign out" title="Sign out">${uiIcon("log-out")}<span>Sign out</span></button></div></aside><main class="workspace"><section id="view"></section><section id="apps" hidden></section><div id="frame-parking" hidden aria-hidden="true"></div></main><dialog id="notification-settings" class="home-element-picker" aria-labelledby="notification-settings-title"><h2 id="notification-settings-title">Notifications</h2><p class="muted">Service health stays available in the Home widget. Push notices contain no app names or account data.</p><p data-push-status role="status">Checking notification support…</p><div class="home-picker-actions"><button type="button" data-push-enable hidden>Enable push</button><button type="button" data-push-test hidden>Send test notification</button><button type="button" data-push-disable hidden>Disable this device</button><button type="button" data-push-close>Close</button></div></dialog>`;
   const networkStatus = document.createElement("div");
   networkStatus.className = "network-status";
   networkStatus.setAttribute("role", "status");
@@ -173,7 +173,7 @@ function startShell(user) {
     if (!workspaceEditing && selectedWorkspace) renderWorkspace("workspaces");
   });
   const collapsedFolders = new Set();
-  const pushStatus = () => view.querySelector("[data-push-status]");
+  const pushStatus = () => document.querySelector("[data-push-status]");
   const setPushStatus = (message) => { if (pushStatus()) pushStatus().textContent = message; };
   let pushConfiguration = null;
   const pushBytes = (value) => {
@@ -181,9 +181,9 @@ function startShell(user) {
     return Uint8Array.from(atob(bytes.padEnd(Math.ceil(bytes.length / 4) * 4, "=")), (character) => character.charCodeAt(0));
   };
   const refreshPushSettings = async () => {
-    const enable = view.querySelector("[data-push-enable]");
-    const test = view.querySelector("[data-push-test]");
-    const disable = view.querySelector("[data-push-disable]");
+    const enable = document.querySelector("[data-push-enable]");
+    const test = document.querySelector("[data-push-test]");
+    const disable = document.querySelector("[data-push-disable]");
     if (!enable || !test || !disable) return;
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
       setPushStatus("This browser does not support push; service notices remain available in the Home widget.");
@@ -252,6 +252,15 @@ function startShell(user) {
   window.addEventListener("pagehide", () => clearInterval(widgetTimer), { once: true });
   const render = (name, { skipWorkspaceLoad = false } = {}) => {
     parkWorkspaceFrames();
+    if (name !== "home" && homeEditing) {
+      homeEditing = false; homeDraft = null;
+      document.querySelector("#home-edit-sidebar").setAttribute("aria-pressed", "false");
+      document.querySelector("#home-edit-sidebar").setAttribute("aria-label", "Edit workspace");
+      document.querySelector("#home-edit-sidebar").title = "Edit workspace";
+      document.querySelector("#home-edit-sidebar span").textContent = "Edit workspace";
+      document.querySelector(".sidebar-home-edit-actions").hidden = true;
+      document.querySelector(".sidebar-home-edit-actions").replaceChildren();
+    }
     if (name !== "workspaces" || !selectedWorkspace) workspaceFullscreenElementId = null;
     view.hidden = false;
     apps.hidden = true;
@@ -259,6 +268,7 @@ function startShell(user) {
     view.classList.toggle("workspace-app-fullscreen", name === "workspaces" && Boolean(selectedWorkspace && workspaceFullscreenElementId));
     const workspaceEditButton = document.querySelector("#workspace-edit-sidebar");
     workspaceEditButton.hidden = name !== "workspaces" || !selectedWorkspace;
+    document.querySelector("#home-edit-sidebar").hidden = name !== "home";
     workspaceEditButton.setAttribute("aria-pressed", String(name === "workspaces" && workspaceEditing && workspaceToolboxOpen));
     workspaceEditButton.title = workspaceEditing && workspaceToolboxOpen ? "Close workspace tools" : "Edit workspace";
     workspaceEditButton.setAttribute("aria-label", "Edit workspace");
@@ -271,11 +281,10 @@ function startShell(user) {
             ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
               ? `<div class="page-heading"><p class="eyebrow">PERSONAL DESKTOP</p><h1>Workspaces</h1><p class="muted">Arrange apps and tools into saved workspaces.</p></div><div id="workspace-controls" class="workspace-controls"></div><div id="workspace-editor"></div>`
-      : `<div class="page-heading home-heading"><div><h1>Home</h1></div><div class="home-actions"><div class="home-header-tools"><button type="button" data-home-search-toggle aria-label="Search applications" title="Search applications">${uiIcon("search")}</button><input type="search" data-home-search placeholder="Search applications" aria-label="Search applications" hidden><button type="button" data-home-notifications aria-label="Notification settings" title="Notification settings">${uiIcon("bell")}</button></div></div></div><div class="home-dashboard-top"><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add element</h2><p>Browse authorized applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Clear the draft layout.</p><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="notification-settings" class="home-element-picker" aria-labelledby="notification-settings-title"><h2 id="notification-settings-title">Notifications</h2><p class="muted">Service health stays available in the Home widget. Push notices contain no app names or account data.</p><p data-push-status role="status">Checking notification support…</p><div class="home-picker-actions"><button type="button" data-push-enable hidden>Enable push</button><button type="button" data-push-test hidden>Send test notification</button><button type="button" data-push-disable hidden>Disable this device</button><button type="button" data-push-close>Close</button></div></dialog><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
+      : `<div class="home-dashboard-top"><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add element</h2><p>Browse authorized applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Clear the draft layout.</p><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
     if (name === "home") {
       homeEditing = false;
-      const actions = view.querySelector(".home-actions");
-      const edit = document.createElement("button"); edit.type = "button"; edit.dataset.homeEdit = ""; edit.setAttribute("aria-pressed", "false"); edit.textContent = "Edit workspace"; actions.prepend(edit);
+      const edit = document.querySelector("#home-edit-sidebar"); edit.setAttribute("aria-pressed", "false"); edit.setAttribute("aria-label", "Edit workspace"); edit.title = "Edit workspace"; edit.querySelector("span").textContent = "Edit workspace";
     }
     if (name === "status") refresh();
     if (name === "admin") loadAdmin();
@@ -1316,30 +1325,30 @@ function startShell(user) {
       : "Expand authorized apps";
     event.currentTarget.textContent = expanded ? "▴" : "▾";
   });
-  document.querySelector("#view").addEventListener("change", async (event) => {
+  app.addEventListener("change", async (event) => {
     if (event.target.id !== "home-layout") return;
     preferences.homeLayout = event.target.value;
     await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(preferences) });
     document.querySelector("#profile-feedback").textContent = "Preference saved to your account.";
   });
-  document.querySelector("#view").addEventListener("click", async (event) => {
+  app.addEventListener("click", async (event) => {
     const searchToggle = event.target.closest("[data-home-search-toggle]");
     if (searchToggle) {
-      const input = view.querySelector("[data-home-search]");
+      const input = document.querySelector("[data-home-search]");
       input.hidden = !input.hidden;
       if (input.hidden) { input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); }
       else input.focus();
       return;
     }
     if (event.target.closest("[data-home-notifications]")) {
-      const dialog = view.querySelector("#notification-settings");
+      const dialog = document.querySelector("#notification-settings");
       if (!dialog.open) dialog.showModal();
       await refreshPushSettings();
       return;
     }
     if (event.target.closest("[data-push-enable]")) { await enablePush(); return; }
     if (event.target.closest("[data-push-disable]")) { await disablePush(); return; }
-    if (event.target.closest("[data-push-close]")) { view.querySelector("#notification-settings")?.close(); return; }
+    if (event.target.closest("[data-push-close]")) { document.querySelector("#notification-settings")?.close(); return; }
     if (event.target.closest("[data-push-test]")) {
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
@@ -1355,15 +1364,18 @@ function startShell(user) {
       homeEditing = editing;
       if (editing) homeEditingLayoutKey = homeLayoutKey();
       homeDraft = editing ? { editLayoutKey: homeEditingLayoutKey, [homeEditingLayoutKey]: structuredClone(savedHomeLayout(homeEditingLayoutKey)) } : null;
-      editHome.textContent = editing ? "Cancel edits" : "Edit workspace";
-      editHome.closest(".home-actions")?.classList.toggle("editing", editing);
-      view.querySelector("[data-home-save]")?.remove();
-      if (!editing) view.querySelector("[data-home-add-element]")?.remove();
+      editHome.querySelector("span").textContent = editing ? "Cancel edits" : "Edit workspace";
+      editHome.setAttribute("aria-label", editing ? "Cancel edits" : "Edit workspace");
+      editHome.title = editing ? "Cancel edits" : "Edit workspace";
+      const editActions = document.querySelector(".sidebar-home-edit-actions");
+      editActions.hidden = !editing;
+      editActions.replaceChildren();
+      if (!editing) document.querySelector("[data-home-add-element]")?.remove();
       const inspector = view.querySelector("#home-inspector");
       inspector.hidden = !editing;
       if (editing) {
-        const addElement = document.createElement("button"); addElement.type = "button"; addElement.dataset.homeAddElement = ""; addElement.textContent = "+ Add element"; editHome.after(addElement);
-        const save = document.createElement("button"); save.type = "button"; save.dataset.homeSave = ""; save.textContent = "Save layout"; editHome.after(save);
+        const addElement = document.createElement("button"); addElement.type = "button"; addElement.dataset.homeAddElement = ""; addElement.textContent = "+ Add element"; editActions.append(addElement);
+        const save = document.createElement("button"); save.type = "button"; save.dataset.homeSave = ""; save.textContent = "Save layout"; editActions.append(save);
         homeInspectorCategory = "all";
         view.querySelector("[data-inspector-tab=elements]").click();
         renderHomeInspector();
@@ -1375,10 +1387,11 @@ function startShell(user) {
       const result = await request("/api/preferences", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...preferences, [homeEditingLayoutKey]: homeDraft?.[homeDraft.editLayoutKey] ?? [] }) });
       if (!result.response.ok) { const feedback = document.querySelector("#home-desktop-feedback"); if (feedback) feedback.textContent = result.body.error || "Home desktop could not be saved."; return; }
       preferences = result.body; homeDraft = null; homeEditing = false;
-      view.querySelector("[data-home-edit]").setAttribute("aria-pressed", "false"); view.querySelector("[data-home-edit]").textContent = "Edit workspace"; view.querySelector("[data-home-save]")?.remove();
+      const homeEdit = document.querySelector("#home-edit-sidebar"); homeEdit.setAttribute("aria-pressed", "false"); homeEdit.setAttribute("aria-label", "Edit workspace"); homeEdit.title = "Edit workspace"; homeEdit.querySelector("span").textContent = "Edit workspace";
+      document.querySelector(".sidebar-home-edit-actions").hidden = true; document.querySelector(".sidebar-home-edit-actions").replaceChildren();
       view.querySelector("[data-home-add-element]")?.remove();
       view.querySelector("#home-inspector").hidden = true;
-      view.querySelector(".home-actions")?.classList.remove("editing"); renderHomeDesktop(); return;
+      renderHomeDesktop(); return;
     }
     if (event.target.closest("[data-home-empty]")) { homeDraft = { ...homeDraft, [homeDraft.editLayoutKey]: [] }; renderHomeDesktop(); return; }
     const inspectorTab = event.target.closest("[data-inspector-tab]");
@@ -1403,14 +1416,14 @@ function startShell(user) {
     if (kind === "folder") await createWorkspaceFolder();
     if (kind === "open") { selectedWorkspace = workspaceState.workspaces.find((item) => String(item.id) === action.dataset.id); restoreWorkspaceViewState(selectedWorkspace); workspaceFullscreenElementId = null; render("workspaces"); }
   });
-  document.querySelector("#view").addEventListener("input", (event) => {
+  app.addEventListener("input", (event) => {
     if (!event.target.matches("[data-home-search]")) return;
     const query = event.target.value.trim().toLocaleLowerCase();
     document.querySelectorAll("#home-app-list > button, #home-recent-apps > button").forEach((button) => {
       button.hidden = query !== "" && !button.textContent.toLocaleLowerCase().includes(query);
     });
   });
-  document.querySelector("#view").addEventListener("keydown", (event) => {
+  app.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.matches("[data-home-search]")) {
       const query = event.target.value.trim().toLocaleLowerCase();
       const match = applicationDirectory.find((item) => item.name.toLocaleLowerCase().includes(query));
@@ -1421,17 +1434,17 @@ function startShell(user) {
       event.target.value = "";
       event.target.dispatchEvent(new Event("input", { bubbles: true }));
       event.target.hidden = true;
-      view.querySelector("[data-home-search-toggle]").focus();
+      document.querySelector("[data-home-search-toggle]").focus();
     }
   });
-  document.querySelector("#view").addEventListener("change", (event) => {
+  app.addEventListener("change", (event) => {
     if (event.target.name !== "widgetType") return;
     const needsUrl = ["rss", "calendar", "grafana"].includes(event.target.value);
     const urlField = document.querySelector("#home-widget-url-choice");
     urlField.hidden = !needsUrl;
     urlField.querySelector("input").required = needsUrl && event.target.value !== "calendar";
   });
-  document.querySelector("#view").addEventListener("input", (event) => {
+  app.addEventListener("input", (event) => {
     if (event.target.id === "home-inspector-search") renderHomeInspector();
   });
   document.querySelector("#view").addEventListener("dragstart", (event) => {
