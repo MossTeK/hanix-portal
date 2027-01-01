@@ -530,6 +530,14 @@ async function runTarget(name, baseUrl) {
       for (const selector of ["[data-home-search-toggle]", "[data-home-notifications]", "#home-edit-sidebar"]) {
         assert.equal(await page.locator(`.sidebar ${selector}`).count(), 1, `${selector} must live in the sidebar`);
       }
+      const homeEditGeometry = await page.locator("#home-edit-sidebar").evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        return { visible: getComputedStyle(button).display !== "none", bottom: rect.bottom, radius: getComputedStyle(button).borderRadius, width: rect.width, themeTop: document.querySelector("#theme").getBoundingClientRect().top, pencilVisible: getComputedStyle(button.querySelector("svg")).display !== "none" };
+      });
+      assert.equal(homeEditGeometry.visible, true, "Home edit must be visible in the account rail");
+      assert.ok(homeEditGeometry.bottom <= homeEditGeometry.themeTop, `the circular pencil must sit above Theme: ${JSON.stringify(homeEditGeometry)}`);
+      assert.equal(homeEditGeometry.radius, "50%", "the Home edit control must be circular");
+      assert.equal(homeEditGeometry.pencilVisible, true, "the Home edit control must display a pencil");
       await page.getByRole("button", { name: "Edit workspace", exact: true }).click();
       assert.equal(await page.locator("#home-inspector").isVisible(), true, "sidebar editing control must open the Home toolbox");
       await page.getByRole("button", { name: "Cancel edits" }).click();
@@ -976,6 +984,14 @@ async function runTarget(name, baseUrl) {
       await page.waitForTimeout(1_000);
       assert.equal(await page.locator(".workspace-heading").count(), 0, "a workspace must not render its name/action header above the app canvas");
       assert.equal(await page.getByRole("button", { name: "Edit workspace", exact: true }).isVisible(), true, "the pencil control must be available in the sidebar");
+      const workspaceEditGeometry = await page.locator("#workspace-edit-sidebar").evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        return { visible: getComputedStyle(button).display !== "none", bottom: rect.bottom, radius: getComputedStyle(button).borderRadius, themeTop: document.querySelector("#theme").getBoundingClientRect().top, pencilVisible: getComputedStyle(button.querySelector("svg")).display !== "none" };
+      });
+      assert.equal(workspaceEditGeometry.visible, true, "workspace edit must be visible in the account rail");
+      assert.ok(workspaceEditGeometry.bottom <= workspaceEditGeometry.themeTop, `the circular pencil must sit above Theme: ${JSON.stringify(workspaceEditGeometry)}`);
+      assert.equal(workspaceEditGeometry.radius, "50%", "workspace edit must be circular");
+      assert.equal(workspaceEditGeometry.pencilVisible, true, "workspace edit must display a pencil");
       const normalGeometry = await page.evaluate(() => {
         const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
         const app = document.querySelector(".workspace-pane.app-pane iframe")?.getBoundingClientRect();
@@ -1079,6 +1095,10 @@ async function runTarget(name, baseUrl) {
       assert.equal(await page.locator("#workspace-nav .workspace-link").first().locator("span:last-child").evaluate((item) => getComputedStyle(item).display), "none", "collapsed workspace names must hide while the icon remains");
       await page.getByRole("button", { name: "Expand sidebar" }).click();
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Expand sidebar" }).waitFor({ state: "visible" });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "automatic mobile collapse must not widen the workspace canvas");
+      await page.getByRole("button", { name: "Expand sidebar" }).click();
+      assert.equal(await page.getByRole("button", { name: "Collapse sidebar" }).isVisible(), true, "mobile navigation can expand from its arrow");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "expanded mobile navigation must overlay without widening the workspace canvas");
       await page.getByRole("button", { name: "Collapse sidebar" }).click();
       assert.equal(await page.getByRole("button", { name: "Expand sidebar" }).isVisible(), true, "mobile collapsed rail must retain its expand arrow");
@@ -1330,9 +1350,8 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: "Expand sidebar" }).click();
         assert.equal(await page.locator("#workspace-inspector").isVisible(), true, "sidebar expansion must leave the editor draft open");
         await page.setViewportSize({ width: 390, height: 844 });
-        await page.getByRole("button", { name: "Collapse sidebar" }).click();
         await page.getByRole("button", { name: "Expand sidebar" }).waitFor({ state: "visible" });
-        assert.equal(await page.locator("#workspace-inspector").isVisible(), true, "mobile sidebar collapse must preserve the editor draft");
+        assert.equal(await page.locator("#workspace-inspector").isVisible(), true, "automatic mobile sidebar collapse must preserve the editor draft");
         assert.equal(await page.locator("#workspace-selected-element").inputValue(), selectedElementId, "mobile sidebar collapse must preserve the selected element");
         await page.getByRole("button", { name: "Expand sidebar" }).click();
         await page.setViewportSize({ width: 1365, height: 900 });
