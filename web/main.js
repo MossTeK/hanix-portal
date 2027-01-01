@@ -281,7 +281,7 @@ function startShell(user) {
             ? `<div class="page-heading"><p class="eyebrow">PERSONAL SETTINGS</p><h1>Profile</h1></div><div class="card"><h2>${user.username}</h2><label class="setting-row">Recent apps<select id="home-layout"><option value="cards">Cards</option><option value="list">Compact list</option></select></label><button id="profile-logout">Sign out</button><p id="profile-feedback" class="muted" role="status"></p></div>`
             : name === "workspaces"
               ? `<div class="page-heading"><p class="eyebrow">PERSONAL DESKTOP</p><h1>Workspaces</h1><p class="muted">Arrange apps and tools into saved workspaces.</p></div><div id="workspace-controls" class="workspace-controls"></div><div id="workspace-editor"></div>`
-      : `<div class="home-dashboard-top"><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Add element</h2><p>Browse authorized applications, widgets, and approved embeds.</p></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Clear the draft layout.</p><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
+      : `<div class="home-dashboard-top"><section class="home-recent card" aria-labelledby="home-recent-title"><h2 id="home-recent-title">Applications</h2><div id="home-recent-apps" class="app-grid"></div></section></div><section class="home-desktop" aria-label="Home desktop"><div class="home-editor-layout"><div class="home-canvas"><div id="home-desktop-elements" class="workspace-elements"></div><p id="home-desktop-feedback" class="muted" role="status"></p></div><aside id="home-inspector" class="home-inspector" aria-label="Home elements" hidden><div class="home-inspector-heading"><h2>Edit Home</h2><p>Arrange authorized applications and widgets on your Home canvas.</p><div class="home-inspector-actions"><button type="button" data-home-add-element>+ Add element</button><button type="button" data-home-edit>Cancel edits</button><button type="button" data-home-save>Save layout</button></div></div><div class="home-inspector-tabs" role="tablist" aria-label="Home editor"><button type="button" role="tab" aria-selected="true" data-inspector-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" data-inspector-tab="layout">Layout</button></div><label class="home-inspector-search">Search elements<input id="home-inspector-search" type="search" placeholder="Search elements…" autocomplete="off"></label><div id="home-inspector-elements" class="home-inspector-content"></div><div id="home-inspector-layout" class="home-inspector-content" hidden><p class="muted">Clear the draft layout.</p><button type="button" data-home-empty>Start empty</button></div></aside></div></section><dialog id="home-element-picker" class="home-element-picker"><form id="home-element-form"><h2>Add to Home desktop</h2><label id="home-app-choice">Application<select name="appId" required></select></label><label id="home-widget-choice" hidden>Widget<select name="widgetType"><option value="clock">Clock</option><option value="notifications">HaNix service notifications</option><option value="rss">RSS feed</option><option value="calendar">Calendar</option><option value="grafana">Approved Grafana panel</option></select></label><label id="home-widget-url-choice" hidden>HTTPS URL<input name="url" type="url" autocomplete="url"></label><div class="home-picker-actions"><button type="button" data-home-cancel>Cancel</button><button type="submit">Save</button></div><p class="muted">Embedded apps open directly in the browser and keep their own frame security rules.</p></form></dialog>`;
     if (name === "home") {
       homeEditing = false;
       const edit = document.querySelector("#home-edit-sidebar"); edit.setAttribute("aria-pressed", "false"); edit.setAttribute("aria-label", "Edit workspace"); edit.title = "Edit workspace"; edit.querySelector("span").textContent = "Edit workspace";
@@ -1359,23 +1359,20 @@ function startShell(user) {
     }
     const editHome = event.target.closest("[data-home-edit]");
     if (editHome) {
-      const editing = editHome.getAttribute("aria-pressed") !== "true";
+      const sidebarEdit = document.querySelector("#home-edit-sidebar");
+      const editing = editHome === sidebarEdit && sidebarEdit.getAttribute("aria-pressed") !== "true";
       editHome.setAttribute("aria-pressed", String(editing));
       homeEditing = editing;
       if (editing) homeEditingLayoutKey = homeLayoutKey();
       homeDraft = editing ? { editLayoutKey: homeEditingLayoutKey, [homeEditingLayoutKey]: structuredClone(savedHomeLayout(homeEditingLayoutKey)) } : null;
-      editHome.querySelector("span").textContent = editing ? "Cancel edits" : "Edit workspace";
-      editHome.setAttribute("aria-label", editing ? "Cancel edits" : "Edit workspace");
-      editHome.title = editing ? "Cancel edits" : "Edit workspace";
+      sidebarEdit.setAttribute("aria-pressed", String(editing));
+      sidebarEdit.title = editing ? "Cancel edits" : "Edit workspace";
       const editActions = document.querySelector(".sidebar-home-edit-actions");
-      editActions.hidden = !editing;
+      editActions.hidden = true;
       editActions.replaceChildren();
-      if (!editing) document.querySelector("[data-home-add-element]")?.remove();
       const inspector = view.querySelector("#home-inspector");
       inspector.hidden = !editing;
       if (editing) {
-        const addElement = document.createElement("button"); addElement.type = "button"; addElement.dataset.homeAddElement = ""; addElement.textContent = "+ Add element"; editActions.append(addElement);
-        const save = document.createElement("button"); save.type = "button"; save.dataset.homeSave = ""; save.textContent = "Save layout"; editActions.append(save);
         homeInspectorCategory = "all";
         view.querySelector("[data-inspector-tab=elements]").click();
         renderHomeInspector();
@@ -1389,7 +1386,6 @@ function startShell(user) {
       preferences = result.body; homeDraft = null; homeEditing = false;
       const homeEdit = document.querySelector("#home-edit-sidebar"); homeEdit.setAttribute("aria-pressed", "false"); homeEdit.setAttribute("aria-label", "Edit workspace"); homeEdit.title = "Edit workspace"; homeEdit.querySelector("span").textContent = "Edit workspace";
       document.querySelector(".sidebar-home-edit-actions").hidden = true; document.querySelector(".sidebar-home-edit-actions").replaceChildren();
-      view.querySelector("[data-home-add-element]")?.remove();
       view.querySelector("#home-inspector").hidden = true;
       renderHomeDesktop(); return;
     }

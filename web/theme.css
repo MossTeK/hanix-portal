@@ -238,10 +238,11 @@ body.collapsed .sidebar-home-edit-actions{position:fixed;z-index:140;left:calc(v
 #view.workspace-canvas-page .workspace-elements{grid-auto-rows:calc(100dvh / 8)}
 #view.workspace-canvas-page .workspace-pane.maximized:not(.editing){box-shadow:none}
 #view.workspace-canvas-page .workspace-inspector{max-height:calc(100dvh - 24px)}
-.workspace:has(#view.workspace-canvas-page),.workspace:has(#view:has(.home-desktop)){padding:0!important}
+.workspace:has(#view.workspace-canvas-page),.workspace:has(#view .home-desktop){padding:0!important}
 #view:has(.home-desktop){box-sizing:border-box;width:100%;max-width:none;min-height:100dvh;margin:0;padding:18px}
 .home-editor-layout,.home-editor-layout:has(.home-inspector:not([hidden])){display:block;min-height:100dvh}
 .home-inspector:not([hidden]){position:fixed;z-index:130;top:12px;left:calc(var(--portal-sidebar-width) + 10px);width:min(360px,calc(100vw - var(--portal-sidebar-width) - 22px));min-width:0;max-height:calc(100dvh - 24px);overflow:auto;padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 18px 55px #0009}
+.home-inspector-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.home-inspector-actions button{min-height:34px;padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;cursor:pointer}.home-inspector-actions [data-home-save]{border-color:var(--blue);background:var(--blue);color:#fff}
 .workspace-pane.app-pane:not(.editing){border:0;border-radius:0;box-shadow:none;background:transparent}
 .workspace-pane.app-pane:not(.editing)>.pane-content{padding:0}
 @media(max-width:700px){.sidebar-home-tools{margin-top:6px}.sidebar-home-tools>button{min-height:38px;padding:8px}.sidebar-home-tools>input{font-size:16px}#view.workspace-canvas-page,#view.workspace-canvas-page>#workspace-editor,#view.workspace-canvas-page .workspace-edit-layout,#view.workspace-canvas-page .workspace-main,#view.workspace-canvas-page .workspace-elements{min-height:100dvh}#view.workspace-canvas-page .workspace-elements{grid-auto-rows:calc(100dvh / 8)}}
