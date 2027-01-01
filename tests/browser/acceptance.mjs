@@ -1089,13 +1089,12 @@ async function runTarget(name, baseUrl) {
         await page.locator("#workspace-editor").waitFor();
         await page.locator(".workspace-pane").first().waitFor({ state: "attached" });
         await page.locator(".workspace-pane.app-pane iframe[data-app-id]").waitFor({ state: "attached" });
-      const initialTitle = page.locator(".workspace-pane.app-pane:not(.maximized) > header > strong");
-      const titleState = await initialTitle.evaluateAll((items) => items.map((item) => ({ text: item.textContent, display: getComputedStyle(item).display, visibility: getComputedStyle(item).visibility, bounds: (() => { const r = item.getBoundingClientRect(); return { width: r.width, height: r.height }; })() })));
-      diagnostics.workspaceInitialTitle = titleState;
+      const initiallyMaximized = await page.locator(".workspace-pane.app-pane.maximized:not(.editing)").count();
+      diagnostics.workspaceInitiallyMaximized = initiallyMaximized;
       diagnostics.workspacePanes = await page.locator(".workspace-pane").evaluateAll((items) => items.map((pane) => ({ className: pane.className, text: pane.textContent, html: pane.outerHTML.slice(0, 800) })));
       diagnostics.workspaceHeader = await page.locator(".workspace-pane > header").evaluateAll((items) => items.map((item) => ({ rect: (() => { const r = item.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })(), display: getComputedStyle(item).display, visibility: getComputedStyle(item).visibility, position: getComputedStyle(item).position, parent: (() => { const r = item.parentElement.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })() })));
       diagnostics.workspaceStoredLayout = await page.evaluate(async (name) => (await (await fetch("/api/workspaces")).json()).workspaces.find((item) => item.name === name), temporaryWorkspace);
-      assert.ok(titleState.some((item) => item.text && item.display !== "none" && item.visibility !== "hidden" && item.bounds.width > 0), `the per-element title bar must be visible by default: ${JSON.stringify({ titleState, panes: diagnostics.workspacePanes, workspace: diagnostics.workspaceStoredLayout })}`);
+      assert.equal(initiallyMaximized, 1, `a single-app workspace must open with the app filling the canvas: ${JSON.stringify({ panes: diagnostics.workspacePanes, workspace: diagnostics.workspaceStoredLayout })}`);
         const persistedElement = page.locator(".workspace-pane").filter({ hasText: appItem.name });
         await persistedElement.waitFor();
         assert.equal(await page.locator("#workspace-inspector").count(), 1);
@@ -1193,6 +1192,7 @@ async function runTarget(name, baseUrl) {
         await page.getByRole("button", { name: /edit workspace/i }).click();
         await page.getByRole("button", { name: "Half screen" }).click();
         assert.match(await page.locator(".workspace-pane").first().evaluate((pane) => pane.style.gridColumn), /span 6/, "app half-screen sizing must update the canvas geometry");
+        assert.equal(await page.locator(".workspace-pane").first().evaluate((pane) => pane.classList.contains("maximized")), false, "the explicit half-screen preset must leave the app beside the sidebar");
         await page.getByRole("button", { name: "Save layout" }).click();
         await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForSelector('nav[aria-label="Primary navigation"]');
@@ -1200,6 +1200,11 @@ async function runTarget(name, baseUrl) {
         await page.locator("#workspace-editor").waitFor();
         assert.equal(await page.locator(".workspace-heading").count(), 0, "an opened workspace must not render the workspace title or action bar");
         assert.match(await page.locator(".workspace-pane").first().evaluate((pane) => pane.style.gridColumn), /span 6/, "half-screen app geometry must persist across reload");
+        assert.equal(await page.evaluate(async (name) => {
+          const response = await fetch("/api/workspaces");
+          const state = await response.json();
+          return state.workspaces.find((workspace) => workspace.name === name).layout[0].displayMode;
+        }, temporaryWorkspace), "half", "the half-screen preset must persist across reload");
         const desktopLayoutBeforeMobile = await page.evaluate(async (name) => {
           const response = await fetch("/api/workspaces");
           const state = await response.json();

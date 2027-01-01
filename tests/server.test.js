@@ -7,7 +7,7 @@ import { createServer, isFreshAgentObservation, isKnownStaticAsset, isRegistryIc
 import { IdentityStore } from "../server/auth.js";
 import { PortalStore } from "../server/store.js";
 import { validatePublicUrl } from "../server/widgets.js";
-import { validateWidgetConfig } from "../server/store.js";
+import { validateLayout, validateWidgetConfig } from "../server/store.js";
 import { generateVapidCredential } from "../server/web-push.js";
 
 function databaseUrl(name) {
@@ -68,6 +68,13 @@ test("supports an unconfigured native calendar and RSS widget until a feed is ad
   expect(validateWidgetConfig("calendar", {})).toEqual({});
   expect(validateWidgetConfig("rss", {})).toEqual({});
   expect(validateWidgetConfig("calendar", { url: "https://calendar.example.test/feed.ics" })).toEqual({ url: "https://calendar.example.test/feed.ics" });
+});
+
+test("persists an explicit half-screen app mode while defaulting apps to canvas", () => {
+  const base = { id: "forgejo-1", type: "app", appId: 1, x: 0, y: 0, w: 6, h: 8 };
+  expect(validateLayout([base])[0].displayMode).toBe("canvas");
+  expect(validateLayout([{ ...base, displayMode: "half" }])[0].displayMode).toBe("half");
+  expect(validateLayout([{ ...base, displayMode: "unexpected" }])[0].displayMode).toBe("canvas");
 });
 
 test("serves only known local Portal assets with their declared MIME types", () => {
