@@ -407,13 +407,18 @@ test("persists user-owned workspaces and preferences through server restart", as
     const group = await groupResponse.json();
     const layout = [{ id: "clock-1", type: "widget", widgetType: "clock", x: 0, y: 0, w: 4, h: 3 }];
     const mobileLayout = [{ id: "mobile-clock-1", type: "widget", widgetType: "clock", x: 0, y: 0, w: 12, h: 3 }];
-    const workspaceResponse = await fetch(`${base}/api/workspaces`, { method: "POST", headers, body: JSON.stringify({ name: "Main", groupId: group.id, layout, mobileLayout }) });
+    const workspaceResponse = await fetch(`${base}/api/workspaces`, { method: "POST", headers, body: JSON.stringify({ name: "Main", groupId: group.id, color: "#3478c8", layout, mobileLayout }) });
     expect(workspaceResponse.status).toBe(201);
     const workspace = await workspaceResponse.json();
+    expect(workspace.color).toBe("#3478c8");
     const savedLayout = [{ ...layout[0], config: {}, showTitleBar: true }];
     const savedMobileLayout = [{ ...mobileLayout[0], config: {}, showTitleBar: true }];
     expect(workspace.layout).toEqual(savedLayout);
     expect(workspace.mobileLayout).toEqual(savedMobileLayout);
+    const recolor = await fetch(`${base}/api/workspaces/${workspace.id}`, { method: "PATCH", headers, body: JSON.stringify({ color: "#a45be2" }) });
+    expect((await recolor.json()).color).toBe("#a45be2");
+    const invalidColor = await fetch(`${base}/api/workspaces/${workspace.id}`, { method: "PATCH", headers, body: JSON.stringify({ color: "url(javascript:alert(1))" }) });
+    expect(invalidColor.status).toBe(400);
     const unfiledResponse = await fetch(`${base}/api/workspaces`, { method: "POST", headers, body: JSON.stringify({ name: "Side workspace", layout: [] }) });
     expect(unfiledResponse.status).toBe(201);
     const unfiledWorkspace = await unfiledResponse.json();
@@ -439,6 +444,7 @@ test("persists user-owned workspaces and preferences through server restart", as
     const restored = await (await fetch(`${restartedBase}/api/workspaces`, { headers: { cookie } })).json();
     expect(restored.workspaces.find((item) => item.id === workspace.id).layout).toEqual(savedLayout);
     expect(restored.workspaces.find((item) => item.id === workspace.id).mobileLayout).toEqual(savedMobileLayout);
+    expect(restored.workspaces.find((item) => item.id === workspace.id).color).toBe("#a45be2");
     expect(restored.groups.find((item) => item.id === group.id).name).toBe("Dev");
   } finally {
     if (server) {

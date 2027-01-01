@@ -98,11 +98,13 @@ export class PortalStore {
       group_id bigint REFERENCES workspace_groups(id) ON DELETE SET NULL,
       name text NOT NULL, sort_order integer NOT NULL DEFAULT 0,
       layout jsonb NOT NULL DEFAULT '[]'::jsonb,
+      color text NOT NULL DEFAULT '#7487a5',
       mobile_layout jsonb DEFAULT NULL,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
       UNIQUE(user_id, name)
     )`;
     await this.database`ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS mobile_layout jsonb DEFAULT NULL`;
+    await this.database`ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS color text NOT NULL DEFAULT '#7487a5'`;
     await this.importLegacy();
     await this.database.begin(async (tx) => {
       const applied = await tx`SELECT 1 FROM portal_migrations WHERE name = 'workspace-title-bar-v1'`;
@@ -498,7 +500,7 @@ export class PortalStore {
   /** List workspace folders and workspaces owned by one user. */
   async workspaceData(userId) {
     const groups = await this.database`SELECT id, parent_id AS "parentId", name, sort_order AS "sortOrder" FROM workspace_groups WHERE user_id = ${userId} ORDER BY sort_order, name`;
-    const workspaces = await this.database`SELECT id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt" FROM workspaces WHERE user_id = ${userId} ORDER BY sort_order, name`;
+    const workspaces = await this.database`SELECT id, group_id AS "groupId", name, color, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt" FROM workspaces WHERE user_id = ${userId} ORDER BY sort_order, name`;
     return { groups, workspaces };
   }
 
@@ -519,6 +521,7 @@ export class PortalStore {
   /** Create a named personal workspace with a bounded validated layout. */
   async createWorkspace(userId, input) {
     const name = validateName(input.name, "workspace");
+    const color = validateWorkspaceColor(input.color);
     const groupId = input.groupId ? Number(input.groupId) : null;
     if (groupId) {
       const [group] = await this.database`SELECT id FROM workspace_groups WHERE id = ${groupId} AND user_id = ${userId}`;
@@ -530,13 +533,13 @@ export class PortalStore {
     const encodedMobileLayout = mobileLayout === null ? null : this.database.json(mobileLayout);
     const [{ nextOrder }] = await this.database`SELECT COALESCE(MAX(sort_order) + 1, 0)::integer AS "nextOrder" FROM workspaces WHERE user_id = ${userId} AND group_id IS NOT DISTINCT FROM ${groupId}`;
     const sortOrder = validateOrder(input.sortOrder, nextOrder);
-    const [created] = await this.database`INSERT INTO workspaces (user_id, group_id, name, sort_order, layout, mobile_layout) VALUES (${userId}, ${groupId}, ${name}, ${sortOrder}, ${this.database.json(layout)}, ${encodedMobileLayout}) RETURNING id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt"`;
+    const [created] = await this.database`INSERT INTO workspaces (user_id, group_id, name, color, sort_order, layout, mobile_layout) VALUES (${userId}, ${groupId}, ${name}, ${color}, ${sortOrder}, ${this.database.json(layout)}, ${encodedMobileLayout}) RETURNING id, group_id AS "groupId", name, color, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt"`;
     return created;
   }
 
   /** Update one user's workspace name, folder, order, or layout. */
   async updateWorkspace(userId, id, input) {
-    const [current] = await this.database`SELECT id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout" FROM workspaces WHERE user_id = ${userId} AND id = ${id}`;
+    const [current] = await this.database`SELECT id, group_id AS "groupId", name, color, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout" FROM workspaces WHERE user_id = ${userId} AND id = ${id}`;
     if (!current) throw new Error("workspace not found");
     const groupId = input.groupId === undefined ? current.groupId : (input.groupId ? Number(input.groupId) : null);
     if (groupId) {
@@ -544,6 +547,7 @@ export class PortalStore {
       if (!group) throw new Error("workspace folder not found");
     }
     const name = input.name === undefined ? current.name : validateName(input.name, "workspace");
+    const color = input.color === undefined ? current.color : validateWorkspaceColor(input.color);
     const groupChanged = String(groupId ?? "") !== String(current.groupId ?? "");
     let order = validateOrder(input.sortOrder, current.sortOrder);
     if (input.sortOrder === undefined && groupChanged) {
@@ -554,7 +558,7 @@ export class PortalStore {
     const mobileLayout = input.mobileLayout === undefined ? current.mobileLayout : input.mobileLayout === null ? null : validateLayout(input.mobileLayout);
     await this.assertWorkspaceAppAccess(userId, [layout, mobileLayout ?? []], [current.layout ?? [], current.mobileLayout ?? []]);
     const encodedMobileLayout = mobileLayout === null ? null : this.database.json(mobileLayout);
-    const [updated] = await this.database`UPDATE workspaces SET group_id = ${groupId}, name = ${name}, sort_order = ${order}, layout = ${this.database.json(layout)}, mobile_layout = ${encodedMobileLayout}, updated_at = now() WHERE user_id = ${userId} AND id = ${id} RETURNING id, group_id AS "groupId", name, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt"`;
+    const [updated] = await this.database`UPDATE workspaces SET group_id = ${groupId}, name = ${name}, color = ${color}, sort_order = ${order}, layout = ${this.database.json(layout)}, mobile_layout = ${encodedMobileLayout}, updated_at = now() WHERE user_id = ${userId} AND id = ${id} RETURNING id, group_id AS "groupId", name, color, sort_order AS "sortOrder", layout, mobile_layout AS "mobileLayout", updated_at AS "updatedAt"`;
     return updated;
   }
 
@@ -609,6 +613,12 @@ function validateName(value, kind) {
   const name = String(value ?? "").trim();
   if (!name || name.length > 64 || /[\u0000-\u001f]/.test(name)) throw new Error(`${kind} name must be 1–64 readable characters`);
   return name;
+}
+
+function validateWorkspaceColor(value) {
+  const color = value === undefined || value === null || value === "" ? "#7487a5" : String(value);
+  if (!/^#[0-9a-fA-F]{6}$/.test(color)) throw new Error("workspace color must be a six-digit hex color");
+  return color.toLowerCase();
 }
 
 function validateOrder(value, fallback) {

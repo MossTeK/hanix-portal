@@ -104,10 +104,13 @@ function startShell(user) {
   let workspaceLoadSequence = 0;
   let selectedWorkspace = null;
   let workspaceEditing = false;
+  let workspaceToolboxOpen = false;
   let workspaceDraft = null;
   let workspaceFullscreenElementId = null;
   let workspaceFullscreenDismissedElementId = null;
   let workspaceSelectedElementId = null;
+  let cancelWorkspaceSnap = null;
+  window.addEventListener("keydown", (event) => { if (event.key === "Escape") cancelWorkspaceSnap?.(); });
   let preferences = {};
   let applicationDirectory = [];
   let registryIconAssets = new Map();
@@ -245,14 +248,16 @@ function startShell(user) {
   window.addEventListener("pagehide", () => clearInterval(widgetTimer), { once: true });
   const render = (name) => {
     parkWorkspaceFrames();
+    if (name !== "workspaces" || !selectedWorkspace) workspaceFullscreenElementId = null;
     view.hidden = false;
     apps.hidden = true;
     view.classList.toggle("workspace-canvas-page", name === "workspaces" && Boolean(selectedWorkspace));
+    view.classList.toggle("workspace-app-fullscreen", name === "workspaces" && Boolean(selectedWorkspace && workspaceFullscreenElementId));
     const workspaceEditButton = document.querySelector("#workspace-edit-sidebar");
     workspaceEditButton.hidden = name !== "workspaces" || !selectedWorkspace;
-    workspaceEditButton.setAttribute("aria-pressed", String(name === "workspaces" && workspaceEditing));
-    workspaceEditButton.title = workspaceEditing ? "Close workspace editor" : "Edit workspace";
-    workspaceEditButton.setAttribute("aria-label", workspaceEditing ? "Close workspace editor" : "Edit workspace");
+    workspaceEditButton.setAttribute("aria-pressed", String(name === "workspaces" && workspaceEditing && workspaceToolboxOpen));
+    workspaceEditButton.title = workspaceEditing && workspaceToolboxOpen ? "Close workspace tools" : "Edit workspace";
+    workspaceEditButton.setAttribute("aria-label", "Edit workspace");
     view.innerHTML =
         name === "status"
         ? `<div class="page-heading"><p class="eyebrow">OPERATIONS</p><h1>Cluster status</h1><p id="status-live-state" class="muted">Connecting to live telemetry…</p></div><div class="card"><p class="eyebrow">NODES</p><div id="status-cards" class="status-grid" aria-live="polite">Loading…</div></div><div class="card"><p class="eyebrow">INFRASTRUCTURE</p><div id="infra-cards" class="status-grid" aria-live="polite">Loading…</div></div><div class="card"><p class="eyebrow">APPLICATIONS</p><div id="app-status-cards" class="status-grid" aria-live="polite">Loading…</div></div><div id="snapshot" hidden aria-live="polite"></div>`
@@ -973,23 +978,53 @@ function startShell(user) {
     if (action === "title-bar") current.showTitleBar = current.showTitleBar === false;
     return updated;
   }
+  function workspaceSnapBounds(target) {
+    const bounds = usesMobileLayout() ? {
+      full: { x: 0, y: 0, w: 12, h: 8 },
+      "left-half": { x: 0, y: 0, w: 12, h: 4 }, "right-half": { x: 0, y: 4, w: 12, h: 4 },
+      "left-third": { x: 0, y: 0, w: 12, h: 3 }, "center-third": { x: 0, y: 3, w: 12, h: 2 }, "right-third": { x: 0, y: 5, w: 12, h: 3 },
+      "top-left": { x: 0, y: 0, w: 12, h: 2 }, "top-right": { x: 0, y: 2, w: 12, h: 2 },
+      "bottom-left": { x: 0, y: 4, w: 12, h: 2 }, "bottom-right": { x: 0, y: 6, w: 12, h: 2 },
+    } : {
+      full: { x: 0, y: 0, w: 12, h: 8 },
+      "left-half": { x: 0, y: 0, w: 6, h: 8 }, "right-half": { x: 6, y: 0, w: 6, h: 8 },
+      "left-third": { x: 0, y: 0, w: 4, h: 8 }, "center-third": { x: 4, y: 0, w: 4, h: 8 }, "right-third": { x: 8, y: 0, w: 4, h: 8 },
+      "top-left": { x: 0, y: 0, w: 6, h: 4 }, "top-right": { x: 6, y: 0, w: 6, h: 4 },
+      "bottom-left": { x: 0, y: 4, w: 6, h: 4 }, "bottom-right": { x: 6, y: 4, w: 6, h: 4 },
+    };
+    return bounds[target] ?? null;
+  }
+  function applyWorkspaceSnap(layout, index, target) {
+    const next = structuredClone(layout);
+    const bounds = workspaceSnapBounds(target);
+    if (!bounds || !next[index]) return null;
+    const overlap = next.some((item, peerIndex) => peerIndex !== index && bounds.x < item.x + item.w && bounds.x + bounds.w > item.x && bounds.y < item.y + item.h && bounds.y + bounds.h > item.y);
+    if (overlap) return null;
+    Object.assign(next[index], bounds);
+    if (next[index].type === "app") next[index].displayMode = target === "full" ? "canvas" : target.includes("half") ? "half" : "grid";
+    return next;
+  }
   function renderCanvasPane(element, index, options) {
     const { grid, editing, indexAttribute, getLayout, commit, onAction, renderContent, label, fullscreen = false, allowFullscreen = false, className = "", maxRows = 48, rowHeight = 115 } = options;
     const pane = document.createElement("article");
     pane.className = `workspace-pane${element.type === "app" ? " app-pane" : ""}${editing ? " editing" : ""}${fullscreen ? " maximized" : ""}${!editing && element.showTitleBar === false && !fullscreen ? " no-title-bar" : ""}${className ? ` ${className}` : ""}`;
-    pane.draggable = editing;
+    pane.draggable = false;
     pane.dataset[indexAttribute] = String(index);
     pane.dataset.elementId = element.id;
     pane.style.gridColumn = fullscreen ? "1 / -1" : `${element.x + 1} / span ${element.w}`;
     pane.style.gridRow = fullscreen ? "1 / span 4" : `${element.y + 1} / span ${element.h}`;
     const showHeader = editing || element.showTitleBar !== false || fullscreen;
-    const header = showHeader ? `<header><strong></strong>${editing ? `<div class="pane-tools"><button type="button" data-canvas-action="up" aria-label="Move earlier">↑</button><button type="button" data-canvas-action="down" aria-label="Move later">↓</button><button type="button" data-canvas-action="smaller" aria-label="Make smaller">−</button><button type="button" data-canvas-action="larger" aria-label="Make larger">+</button><button type="button" data-canvas-action="half" aria-label="Half screen">½</button><button type="button" data-canvas-action="title-bar" aria-pressed="${element.showTitleBar !== false}" aria-label="${element.showTitleBar === false ? "Show title bar" : "Hide title bar"}">▤</button>${element.type === "widget" ? `<button type="button" data-canvas-action="configure" aria-label="Configure ${label}">⚙</button>` : ""}<button type="button" data-canvas-action="remove" aria-label="Remove element">×</button></div>` : allowFullscreen ? `<div class="pane-tools"><button type="button" data-canvas-action="fullscreen" aria-label="${fullscreen ? "Restore pane" : "Open full screen"}" title="${fullscreen ? "Restore pane" : "Open full screen"}">${fullscreen ? "↙" : "□"}</button></div>` : ""}</header>` : allowFullscreen ? `<header class="pane-control-only"><div class="pane-tools"><button type="button" data-canvas-action="fullscreen" aria-label="Open full screen" title="Open full screen">□</button></div></header>` : "";
+    const titleMarkup = element.showTitleBar === false ? "" : "<strong></strong>";
+    const header = showHeader ? `<header${editing ? ' draggable="true" aria-label="Drag to arrange element" title="Drag to arrange"' : ""}>${titleMarkup}${editing ? `<div class="pane-tools"><button type="button" data-canvas-action="title-bar" aria-pressed="${element.showTitleBar !== false}" aria-label="${element.showTitleBar === false ? "Show title bar" : "Hide title bar"}">▤</button>${element.type === "widget" ? `<button type="button" data-canvas-action="configure" aria-label="Configure ${label}">⚙</button>` : ""}<button type="button" data-canvas-action="remove" aria-label="Remove element">×</button></div>` : allowFullscreen ? `<div class="pane-tools"><button type="button" data-canvas-action="fullscreen" aria-label="${fullscreen ? "Restore pane" : "Open full screen"}" title="${fullscreen ? "Restore pane" : "Open full screen"}">${fullscreen ? "↙" : "□"}</button></div>` : ""}</header>` : allowFullscreen ? `<header class="pane-control-only"><div class="pane-tools"><button type="button" data-canvas-action="fullscreen" aria-label="Open full screen" title="Open full screen">□</button></div></header>` : "";
     pane.innerHTML = `${header}<div class="pane-content"></div>`;
     const title = pane.querySelector("header strong");
     if (title) title.textContent = label;
     const content = pane.querySelector(".pane-content");
     if (editing) {
       bindTouchReorder(pane, index, indexAttribute, getLayout, commit);
+      const dragHandle = document.createElement("button");
+      dragHandle.type = "button"; dragHandle.className = "workspace-edit-drag-handle"; dragHandle.draggable = true; dragHandle.dataset.workspaceDragHandle = "true"; dragHandle.setAttribute("aria-label", `Drag ${label} to arrange`); dragHandle.title = "Drag to arrange"; dragHandle.textContent = "⠿";
+      pane.append(dragHandle);
       const handle = document.createElement("button");
       handle.type = "button"; handle.className = "pane-resize-handle"; handle.setAttribute("aria-label", `Resize ${label}`); handle.title = "Drag to resize"; handle.textContent = "◢";
       pane.append(handle);
@@ -999,7 +1034,7 @@ function startShell(user) {
         const columnStep = (bounds.width - gap * 11) / 12 + gap; const rowStep = (Number.parseFloat(styles.gridAutoRows) || rowHeight) + rowGap;
         const startX = event.clientX; const startY = event.clientY; const startW = element.w; const startH = element.h;
         const move = (next) => { element.w = Math.max(1, Math.min(12 - element.x, startW + Math.round((next.clientX - startX) / columnStep))); element.h = Math.max(1, Math.min(maxRows - element.y, startH + Math.round((next.clientY - startY) / rowStep))); pane.style.gridColumn = `${element.x + 1} / span ${element.w}`; pane.style.gridRow = `${element.y + 1} / span ${element.h}`; };
-        const end = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); pane.draggable = true; };
+        const end = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); pane.draggable = false; };
         handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
       });
     }
@@ -1137,6 +1172,7 @@ function startShell(user) {
       if (button.dataset.view === "workspaces") {
         selectedWorkspace = null;
         workspaceEditing = false;
+        workspaceToolboxOpen = false;
         workspaceDraft = null;
       }
       document
@@ -1152,10 +1188,11 @@ function startShell(user) {
     );
   document.querySelector("#workspace-edit-sidebar").addEventListener("click", () => {
     if (!selectedWorkspace) return;
-    if (workspaceEditing) { workspaceDraft = null; workspaceEditing = false; }
+    if (workspaceEditing) workspaceToolboxOpen = !workspaceToolboxOpen;
     else {
       workspaceDraft = { ...structuredClone(selectedWorkspace), editLayoutKey: workspaceLayoutKey(selectedWorkspace, true) };
       workspaceEditing = true;
+      workspaceToolboxOpen = true;
       const layout = draftWorkspaceLayout();
       const selected = layout.find((item) => item.id === workspaceSelectedElementId) ?? layout.find((item) => item.type === "app");
       if (selected?.type === "app") {
@@ -1471,7 +1508,7 @@ function startShell(user) {
 
   function appendWorkspaceLink(target, workspace) {
     const button = document.createElement("button");
-    button.type = "button"; button.className = "workspace-link"; button.innerHTML = '<span class="workspace-nav-icon" aria-hidden="true">▱</span><span></span>'; button.lastElementChild.textContent = workspace.name; button.title = workspace.name; button.setAttribute("aria-label", `Open workspace ${workspace.name}`);
+    button.type = "button"; button.className = "workspace-link"; button.innerHTML = '<span class="workspace-nav-icon workspace-folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3.75 5h5.12c.57 0 1.1.24 1.48.66L12 7.5h8.25A1.75 1.75 0 0 1 22 9.25v9A1.75 1.75 0 0 1 20.25 20H3.75A1.75 1.75 0 0 1 2 18.25V6.75A1.75 1.75 0 0 1 3.75 5Z" fill="currentColor"/><path d="M3.5 10h17" stroke="#000" stroke-opacity=".14" stroke-width="1" stroke-linecap="round"/></svg></span><span></span>'; button.lastElementChild.textContent = workspace.name; button.title = workspace.name; button.setAttribute("aria-label", `Open workspace ${workspace.name}`); button.style.setProperty("--workspace-color", workspace.color || "#7487a5");
     button.setAttribute("aria-current", String(selectedWorkspace?.id === workspace.id));
     button.addEventListener("click", () => { selectedWorkspace = workspace; workspaceEditing = false; workspaceDraft = null; workspaceFullscreenDismissedElementId = null; document.querySelectorAll("nav button[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === "workspaces")); render("workspaces"); });
     target.append(button);
@@ -1682,20 +1719,30 @@ function startShell(user) {
     document.querySelector("#view")?.classList.toggle("workspace-app-fullscreen", Boolean(workspaceFullscreenElementId));
     const editButton = document.querySelector("#workspace-edit-sidebar");
     editButton.hidden = false;
-    editButton.setAttribute("aria-pressed", String(workspaceEditing));
-    editButton.title = workspaceEditing ? "Close workspace editor" : "Edit workspace";
-    editButton.setAttribute("aria-label", editButton.title);
+    editButton.setAttribute("aria-pressed", String(workspaceEditing && workspaceToolboxOpen));
+    editButton.title = workspaceEditing && workspaceToolboxOpen ? "Close workspace tools" : "Edit workspace";
+    editButton.setAttribute("aria-label", "Edit workspace");
     const directory = applicationDirectory.length ? applicationDirectory : (await request("/api/apps")).body.filter((item) => item.launchable !== false && !isPortalCatalogEntry(item));
     applicationDirectory = directory;
-    target.innerHTML = `<div class="workspace-edit-layout${workspaceEditing ? " editing" : ""}"><section class="workspace-main"><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p></section><aside id="workspace-inspector" class="workspace-inspector" aria-label="Workspace editor" ${workspaceEditing ? "" : "hidden"}><div class="workspace-toolbox-heading"><div><p class="eyebrow">WORKSPACE TOOLS</p><h2 id="workspace-title"></h2></div><button id="workspace-toolbox-close" type="button" aria-label="Close workspace editor" title="Close workspace editor">×</button></div><div class="workspace-toolbox-actions"><button id="workspace-edit-cancel" type="button">Cancel edits</button><button id="workspace-save-layout" type="button">Save layout</button></div><div class="workspace-inspector-tabs" role="tablist" aria-label="Workspace editor sections"><button type="button" role="tab" aria-selected="true" aria-controls="workspace-inspector-elements" data-workspace-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" aria-controls="workspace-inspector-layout" data-workspace-tab="layout">Workspace</button></div><label class="workspace-inspector-search">Search elements<input id="workspace-inspector-search" type="search" placeholder="Search apps and widgets…" autocomplete="off"></label><section id="workspace-inspector-elements" class="workspace-inspector-panel"><button id="add-app-pane" class="workspace-library-card" type="button"><strong>Applications</strong><span>Add an authorized HaNix application</span></button><button id="add-widget-pane" class="workspace-library-card" type="button"><strong>Widgets</strong><span>Add a supported workspace widget</span></button></section><section id="workspace-inspector-layout" class="workspace-inspector-panel" hidden><button id="create-workspace" type="button">New workspace</button><button id="rename-workspace" type="button">Rename workspace</button><button id="delete-workspace" class="danger" type="button">Delete workspace</button></section></aside></div><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog>`;
+    target.innerHTML = `<div class="workspace-edit-layout${workspaceEditing ? " editing" : ""}"><section class="workspace-main"><div id="workspace-elements" class="workspace-elements"></div><p id="workspace-feedback" class="muted" role="status"></p></section><aside id="workspace-inspector" class="workspace-inspector" aria-label="Workspace editor" ${workspaceEditing && workspaceToolboxOpen ? "" : "hidden"}><div class="workspace-toolbox-heading"><div><p class="eyebrow">WORKSPACE TOOLS</p><h2 id="workspace-title"></h2></div><button id="workspace-toolbox-close" type="button" aria-label="Hide workspace tools" title="Hide workspace tools">×</button></div><div class="workspace-toolbox-actions"><button id="workspace-edit-cancel" type="button">Cancel edits</button><button id="workspace-save-layout" type="button">Save layout</button></div><div class="workspace-inspector-tabs" role="tablist" aria-label="Workspace editor sections"><button type="button" role="tab" aria-selected="true" aria-controls="workspace-inspector-elements" data-workspace-tab="elements">Elements</button><button type="button" role="tab" aria-selected="false" aria-controls="workspace-inspector-layout" data-workspace-tab="layout">Workspace</button></div><label class="workspace-inspector-search">Search elements<input id="workspace-inspector-search" type="search" placeholder="Search apps and widgets…" autocomplete="off"></label><section id="workspace-inspector-elements" class="workspace-inspector-panel"><button id="add-app-pane" class="workspace-library-card" type="button"><strong>Applications</strong><span>Add an authorized HaNix application</span></button><button id="add-widget-pane" class="workspace-library-card" type="button"><strong>Widgets</strong><span>Add a supported workspace widget</span></button></section><section id="workspace-inspector-layout" class="workspace-inspector-panel" hidden><label class="workspace-color-setting">Workspace color<input id="workspace-color" type="color" aria-label="Workspace folder color"></label><button id="create-workspace" type="button">New workspace</button><button id="rename-workspace" type="button">Rename workspace</button><button id="delete-workspace" class="danger" type="button">Delete workspace</button></section></aside></div><div id="workspace-snap-chooser" class="workspace-snap-chooser" role="toolbar" aria-label="Snap element to canvas" hidden><button type="button" data-snap="full">Full canvas</button><button type="button" data-snap="left-half">Left half</button><button type="button" data-snap="right-half">Right half</button><button type="button" data-snap="left-third">Left third</button><button type="button" data-snap="center-third">Center third</button><button type="button" data-snap="right-third">Right third</button><button type="button" data-snap="top-left">Top left</button><button type="button" data-snap="top-right">Top right</button><button type="button" data-snap="bottom-left">Bottom left</button><button type="button" data-snap="bottom-right">Bottom right</button></div><div id="workspace-snap-preview" class="workspace-snap-preview" hidden aria-hidden="true"></div><dialog id="workspace-picker" class="workspace-picker" aria-labelledby="workspace-picker-title"><form><h2 id="workspace-picker-title"></h2><label class="workspace-picker-search">Search<input type="search" autocomplete="off" placeholder="Filter apps and widgets"></label><div class="workspace-picker-list"></div><label class="workspace-picker-url" hidden>HTTPS URL<input type="url" inputmode="url" placeholder="https://"></label><div class="workspace-picker-actions"><button type="button" data-workspace-cancel>Cancel</button><button type="submit">Add to workspace</button></div><p class="muted" role="status"></p></form></dialog><dialog id="workspace-snap-dialog" class="workspace-picker" aria-labelledby="workspace-snap-title"><form><h2 id="workspace-snap-title">Arrange selected element</h2><div class="workspace-snap-options"></div><div class="workspace-picker-actions"><button type="button" data-snap-cancel>Cancel</button></div></form></dialog>`;
     const actionDialog = document.createElement("dialog"); actionDialog.className = "workspace-picker"; actionDialog.innerHTML = `<form><h2></h2><label>Workspace name<input name="name" maxlength="64" required></label><div class="workspace-picker-actions"><button type="button" data-action-cancel>Cancel</button><button type="submit"></button></div><p class="muted" role="status"></p></form>`; target.append(actionDialog);
+    if (usesMobileLayout()) {
+      const labels = { "left-half": "Top half", "right-half": "Bottom half", "left-third": "Top third", "center-third": "Middle third", "right-third": "Bottom third", "top-left": "Top quarter", "top-right": "Second quarter", "bottom-left": "Third quarter", "bottom-right": "Bottom quarter" };
+      target.querySelectorAll("#workspace-snap-chooser [data-snap]").forEach((button) => { button.textContent = labels[button.dataset.snap] ?? button.textContent; });
+    }
     const title = target.querySelector("#workspace-title"); title.textContent = selectedWorkspace.name;
+    const workspaceColor = target.querySelector("#workspace-color");
+    workspaceColor.value = workspaceDraft?.color ?? selectedWorkspace.color ?? "#7487a5";
+    workspaceColor.addEventListener("input", () => {
+      workspaceDraft.color = workspaceColor.value.toLowerCase();
+      document.querySelectorAll(".workspace-link[aria-current=true]").forEach((link) => link.style.setProperty("--workspace-color", workspaceColor.value));
+    });
     target.querySelector("#workspace-edit-cancel").addEventListener("click", () => {
-      workspaceDraft = null; workspaceEditing = false;
+      workspaceDraft = null; workspaceEditing = false; workspaceToolboxOpen = false;
       document.querySelector("#workspace-edit-sidebar").setAttribute("aria-pressed", "false");
       renderWorkspace(viewName);
     });
-    target.querySelector("#workspace-toolbox-close").addEventListener("click", () => target.querySelector("#workspace-edit-cancel").click());
+    target.querySelector("#workspace-toolbox-close").addEventListener("click", () => { workspaceToolboxOpen = false; renderWorkspace(viewName); });
     target.querySelectorAll("[data-workspace-tab]").forEach((tab) => tab.addEventListener("click", () => {
       target.querySelectorAll("[data-workspace-tab]").forEach((item) => item.setAttribute("aria-selected", String(item === tab)));
       target.querySelectorAll(".workspace-inspector-panel").forEach((panel) => { panel.hidden = panel.id !== `workspace-inspector-${tab.dataset.workspaceTab}`; });
@@ -1709,7 +1756,7 @@ function startShell(user) {
       const { editLayoutKey, ...savedDraft } = workspaceDraft;
       const result = await request(`/api/workspaces/${selectedWorkspace.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(savedDraft) });
       if (!result.response.ok) { target.querySelector("#workspace-feedback").textContent = result.body.error || "Could not save workspace."; return; }
-      selectedWorkspace = result.body; workspaceDraft = null; workspaceEditing = false; await loadWorkspaces(); await renderWorkspace(viewName);
+      selectedWorkspace = result.body; workspaceDraft = null; workspaceEditing = false; workspaceToolboxOpen = false; await loadWorkspaces(); await renderWorkspace(viewName);
     });
     target.querySelector("#create-workspace").addEventListener("click", () => createWorkspace());
     target.querySelector("#rename-workspace").addEventListener("click", async () => {
@@ -1738,7 +1785,7 @@ function startShell(user) {
     const selectedTools = document.createElement("section");
     selectedTools.className = "workspace-selected-tools";
     selectedTools.setAttribute("aria-label", "Selected workspace element controls");
-    selectedTools.innerHTML = '<h3>Selected element</h3><label class="workspace-inspector-search">Choose an app or widget<select id="workspace-selected-element" aria-label="Selected workspace element"></select></label><div class="workspace-selected-actions"><button type="button" data-workspace-pane-action="up">Move earlier</button><button type="button" data-workspace-pane-action="down">Move later</button><button type="button" data-workspace-pane-action="smaller">Smaller</button><button type="button" data-workspace-pane-action="larger">Larger</button><button type="button" data-workspace-pane-action="half">Half screen</button><button type="button" data-workspace-pane-action="full">Full canvas</button><button type="button" data-workspace-pane-action="title-bar">Toggle title</button><button type="button" data-workspace-pane-action="configure">Configure widget</button><button type="button" class="danger" data-workspace-pane-action="remove">Remove element</button></div>';
+    selectedTools.innerHTML = '<h3>Selected element</h3><label class="workspace-inspector-search">Choose an app or widget<select id="workspace-selected-element" aria-label="Selected workspace element"></select></label><div class="workspace-selected-actions"><button type="button" data-workspace-arrange>Arrange layout</button><button type="button" data-workspace-pane-action="up">Move earlier</button><button type="button" data-workspace-pane-action="down">Move later</button><button type="button" data-workspace-pane-action="configure">Configure widget</button><button type="button" data-workspace-pane-action="title-bar">Toggle title</button><button type="button" class="danger" data-workspace-pane-action="remove">Remove element</button></div>';
     target.querySelector(".workspace-toolbox-actions").after(selectedTools);
     const selectedElementSelect = selectedTools.querySelector("#workspace-selected-element");
     for (const item of currentLayout) {
@@ -1749,7 +1796,48 @@ function startShell(user) {
     }
     if (workspaceSelectedElementId) selectedElementSelect.value = workspaceSelectedElementId;
     selectedElementSelect.disabled = currentLayout.length === 0;
-    selectedTools.querySelectorAll("[data-workspace-pane-action]").forEach((button) => { button.disabled = currentLayout.length === 0; });
+    selectedTools.querySelectorAll("[data-workspace-pane-action], [data-workspace-arrange]").forEach((button) => { button.disabled = currentLayout.length === 0; });
+    const snapChooser = target.querySelector("#workspace-snap-chooser");
+    const snapPreview = target.querySelector("#workspace-snap-preview");
+    const snapDialog = target.querySelector("#workspace-snap-dialog");
+    let previewTarget = null;
+    const hideSnapChooser = () => { snapChooser.hidden = true; snapPreview.hidden = true; previewTarget = null; };
+    cancelWorkspaceSnap = () => { if (!snapChooser.hidden) hideSnapChooser(); };
+    const previewSnap = (choice) => {
+      const index = currentLayout.findIndex((item) => item.id === workspaceSelectedElementId);
+      const next = applyWorkspaceSnap(currentLayout, index, choice);
+      if (!next) { snapPreview.hidden = true; previewTarget = null; return; }
+      previewTarget = choice;
+      const item = next[index];
+      snapPreview.hidden = false;
+      snapPreview.style.gridColumn = `${item.x + 1} / span ${item.w}`;
+      snapPreview.style.gridRow = `${item.y + 1} / span ${item.h}`;
+      snapPreview.textContent = `Preview: ${snapChooser.querySelector(`[data-snap="${choice}"]`)?.textContent ?? choice}`;
+    };
+    const commitSnap = async (choice) => {
+      const index = currentLayout.findIndex((item) => item.id === workspaceSelectedElementId);
+      const updated = applyWorkspaceSnap(currentLayout, index, choice);
+      if (!updated) { target.querySelector("#workspace-feedback").textContent = "That area is occupied. Choose another layout."; return; }
+      workspaceDraft[workspaceDraft.editLayoutKey] = updated;
+      workspaceFullscreenElementId = choice === "full" && updated[index].type === "app" ? updated[index].id : null;
+      workspaceFullscreenDismissedElementId = null;
+      hideSnapChooser();
+      await renderWorkspace(viewName);
+      document.querySelector("#workspace-inspector [data-workspace-arrange]")?.focus();
+    };
+    snapChooser.querySelectorAll("[data-snap]").forEach((button) => {
+      button.addEventListener("dragover", (event) => { event.preventDefault(); previewSnap(button.dataset.snap); });
+      button.addEventListener("dragenter", () => previewSnap(button.dataset.snap));
+      button.addEventListener("drop", async (event) => { event.preventDefault(); const choice = button.dataset.snap; await commitSnap(choice); });
+      button.addEventListener("click", () => commitSnap(button.dataset.snap));
+    });
+    selectedTools.querySelector("[data-workspace-arrange]").addEventListener("click", () => {
+      const options = snapDialog.querySelector(".workspace-snap-options");
+      options.replaceChildren(...[...snapChooser.querySelectorAll("[data-snap]")].map((button) => { const option = document.createElement("button"); option.type = "button"; option.textContent = button.textContent; option.addEventListener("click", async () => { snapDialog.close(); await commitSnap(button.dataset.snap); }); return option; }));
+      snapDialog.showModal();
+    });
+    snapDialog.querySelector("[data-snap-cancel]").addEventListener("click", () => snapDialog.close());
+    snapChooser.addEventListener("dragover", (event) => event.preventDefault());
     selectedElementSelect.addEventListener("change", () => {
       workspaceSelectedElementId = selectedElementSelect.value;
       const chosen = currentLayout.find((item) => item.id === workspaceSelectedElementId);
@@ -1770,16 +1858,7 @@ function startShell(user) {
         return;
       }
       let updated = structuredClone(currentLayout);
-      if (action === "full") {
-        updated[index].x = 0; updated[index].y = 0; updated[index].w = 12; updated[index].h = 8;
-        if (item.type === "app") updated[index].displayMode = "canvas";
-        workspaceFullscreenElementId = item.type === "app" ? item.id : null;
-        workspaceFullscreenDismissedElementId = null;
-      } else {
-        updated = applyCanvasAction(updated, index, action, 48);
-        workspaceFullscreenElementId = null;
-        workspaceFullscreenDismissedElementId = item.type === "app" ? item.id : null;
-      }
+      updated = applyCanvasAction(updated, index, action, 48);
       if (action === "remove") workspaceSelectedElementId = updated[Math.min(index, updated.length - 1)]?.id ?? null;
       await saveWorkspace({ layout: updated });
     }));
@@ -1814,25 +1893,30 @@ function startShell(user) {
         },
       });
     }));
+    elements.append(snapPreview);
     elements.querySelectorAll(".workspace-pane").forEach((pane) => pane.classList.toggle("is-selected", currentLayout[Number(pane.dataset.workspaceIndex)]?.id === workspaceSelectedElementId));
     elements.ondragstart = (event) => {
-      const pane = event.target.closest(".workspace-pane[draggable=true]");
+      const pane = event.target.closest(".workspace-pane");
+      if (!pane || !event.target.closest("header[draggable=true], [data-workspace-drag-handle=true]")) return;
       if (!workspaceEditing || !pane) return;
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", pane.dataset.workspaceIndex);
       pane.classList.add("dragging");
+      snapChooser.hidden = false;
     };
-    elements.ondragend = (event) => event.target.closest(".workspace-pane")?.classList.remove("dragging");
-    elements.ondragover = (event) => { if (workspaceEditing && event.target.closest(".workspace-pane[draggable=true]")) event.preventDefault(); };
+    elements.ondragend = (event) => { event.target.closest(".workspace-pane")?.classList.remove("dragging"); hideSnapChooser(); };
+    elements.ondragover = (event) => { if (workspaceEditing && event.target.closest(".workspace-pane header[draggable=true]")) event.preventDefault(); };
     elements.ondrop = async (event) => {
-      const targetPane = event.target.closest(".workspace-pane[draggable=true]");
+      const targetPane = event.target.closest(".workspace-pane header[draggable=true]")?.closest(".workspace-pane");
       const sourceIndex = Number(event.dataTransfer.getData("text/plain"));
       const targetIndex = Number(targetPane?.dataset.workspaceIndex);
       if (!workspaceEditing || !targetPane || !Number.isInteger(sourceIndex) || !Number.isInteger(targetIndex) || sourceIndex === targetIndex) return;
       event.preventDefault();
       const layout = structuredClone(draftWorkspaceLayout());
       swapHomePositions(layout, sourceIndex, targetIndex);
-      await saveWorkspace({ layout });
+      workspaceDraft[workspaceDraft.editLayoutKey] = layout;
+      hideSnapChooser();
+      await renderWorkspace(viewName);
     };
   }
 

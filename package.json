@@ -1,6 +1,6 @@
 {
   "name": "hanix-portal",
-  "version": "0.3.62",
+  "version": "0.3.63",
   "type": "module",
   "scripts": {
     "build": "bun build web/main.js --outdir dist --minify && cp web/index.html web/theme.css web/service-worker.js web/favicon.svg dist/ && cp -r web/assets dist/",
