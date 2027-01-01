@@ -9,7 +9,7 @@ test("layout migration drops window state and defaults title bars on", () => {
 
 test("layout migration preserves an explicitly hidden title bar", () => {
   expect(validateLayout([{ id: "clean", type: "app", appId: 7, x: 0, y: 0, w: 6, h: 8, showTitleBar: false }])).toEqual([
-    { id: "clean", type: "app", appId: 7, displayMode: "canvas", x: 0, y: 0, w: 6, h: 8, showTitleBar: false },
+    { id: "clean", type: "app", appId: 7, x: 0, y: 0, w: 6, h: 8, showTitleBar: false },
   ]);
 });
 

@@ -183,6 +183,12 @@ async function runTarget(name, baseUrl) {
   await Promise.all(["Page.enable", "Runtime.enable", "Network.enable"].map((method) => devtools.send(method)));
   const frameTree = await devtools.send("Page.getFrameTree");
   let authenticated = false;
+  const ensureSidebarExpanded = async () => {
+    if (await page.evaluate(() => document.body.classList.contains("collapsed"))) {
+      await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+      await page.waitForFunction(() => !document.body.classList.contains("collapsed"));
+    }
+  };
   const check = async (label, fn) => {
     if (!authenticated && !["Portal login reaches usable Home", "Authentik provider login"].includes(label)) {
       diagnostics.checks.push({ name: label, passed: null, skipped: "login did not establish a session" });
@@ -190,6 +196,7 @@ async function runTarget(name, baseUrl) {
     }
     const started = Date.now();
     try {
+      await ensureSidebarExpanded();
       await fn();
       diagnostics.checks.push({ name: label, passed: true });
       diagnostics.trace.push({ action: label, result: "passed", durationMs: Date.now() - started });

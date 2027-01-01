@@ -76,6 +76,13 @@
 
 ## Latest verification attempt
 
+### User screenshots reviewed (2027-01-01)
+
+- `/home/moss/Downloads/User attachment.png` and `/home/moss/Downloads/User attachment1.png` were captured at 03:39 local time, before the 0.3.58 deployment evidence at 06:57. They show the selected Forgejo app inside a narrow tile with large unused canvas, workspace heading/actions still above the app, and the edit toolbox occupying a docked column that squeezes the app. The red markup marks the app canvas boundaries the user expects.
+- The authenticated 0.3.58 Chrome screenshots captured after deployment show the app filling the area beside the sidebar, the workspace heading removed, and the pencil toolbox floating over the app. Geometry assertions passed for both normal and edit views. This resolves the narrow-pane and docked-toolbox defects visible in the supplied captures.
+- The collapsed sidebar in the 0.3.58 screenshot has no visible expand arrow. Its Chrome run started with the persisted sidebar already collapsed and failed while trying to find the collapse control, so expand/collapse and the mobile-layout-preserves-desktop check were not accepted. The follow-up fix preserves legacy layout objects during mobile saves, makes the browser harness normalize its starting sidebar state, and keeps an expand arrow visible in the collapsed rail.
+- The screenshots are visual evidence for the user's request; they contain no separate engineering instructions that override the user's written requirements.
+
 ### Home and workspace editor unification (existing Notion Task #25 / GitHub issue #25)
 
 - [ ] Home and named workspaces use the same canvas renderer, element schema, draft lifecycle, edit controls, and save/cancel behavior; a new Home stays compact and does not automatically add apps.
