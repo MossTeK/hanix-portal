@@ -1383,7 +1383,8 @@ function startShell(user) {
     if (element.y + element.h > 48) { document.querySelector("#home-desktop-feedback").textContent = "The Home canvas is full. Remove an element or make room first."; return; }
     if (await saveHomeDesktop([...layout, element])) document.querySelector("#home-element-picker").close();
   });
-  setCollapsed(localStorage.getItem("hanix-sidebar-collapsed") === "true");
+  const savedSidebarCollapsed = localStorage.getItem("hanix-sidebar-collapsed");
+  setCollapsed(savedSidebarCollapsed === null ? window.matchMedia("(max-width: 700px)").matches : savedSidebarCollapsed === "true");
   request("/api/preferences").then(async (result) => {
     if (!sessionActive) return;
     preferences = result.response.ok ? result.body : {};
