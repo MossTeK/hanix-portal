@@ -63,17 +63,33 @@ async function snapshot() {
         const quorum = members.length > 0 && healthyStatuses.length >= Math.floor(members.length / 2) + 1 && new Set(healthyStatuses.map((status) => status.leader)).size === 1;
         etcd.health = { observedMembers: healthyStatuses.length, requiredMembers: members.length ? Math.floor(members.length / 2) + 1 : null, quorum: members.length ? quorum : null };
         const resources = await resourceRecords(endpoint);
-        const liveNodes = nodes.map((node) => {
-          const resource = resources.get(node.endpoint) ?? {};
-          const online = observed.some((url) => url.includes(node.endpoint));
-          const agentFresh = isFreshAgentObservation(resource);
-          return { ...node, ...resource, state: online && agentFresh ? "available" : "unknown", source: online && agentFresh ? "etcd and fresh agent report" : online ? "etcd membership only; node report stale or missing" : "unobserved" };
-        });
+        const liveNodes = liveNodeRecords(nodes.map((node) => node.endpoint), resources, observed);
         return record({ state: "available", nodes: liveNodes, etcd });
       }
     } catch {}
   }
   return record({ state: "unknown", nodes, reason: "cluster telemetry unavailable" });
+}
+
+/** Include fresh agent-reported workers alongside the configured etcd members. */
+export function liveNodeRecords(endpoints, resources, observedEtcdUrls = []) {
+  const addresses = [...endpoints];
+  for (const [address] of resources) {
+    if (!addresses.includes(address)) addresses.push(address);
+  }
+  return addresses.map((endpoint) => {
+    const resource = resources.get(endpoint) ?? {};
+    const online = observedEtcdUrls.some((url) => url.includes(endpoint));
+    const agentFresh = isFreshAgentObservation(resource);
+    return {
+      endpoint,
+      ...resource,
+      state: agentFresh ? "available" : "unknown",
+      source: agentFresh
+        ? online ? "etcd and fresh agent report" : "fresh HaNix agent report"
+        : online ? "etcd membership only; node report stale or missing" : "unobserved",
+    };
+  });
 }
 
 /** Agent resource observedAt uses a monotonic clock; use its wall-clock ISO companion for freshness. */
