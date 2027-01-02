@@ -3,7 +3,7 @@ import postgres from "postgres";
 import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, isFreshAgentObservation, isKnownStaticAsset, isRegistryIconPath, parseNodeRecords, registryApps, staticAssetContentType } from "../server/server.js";
+import { createServer, isFreshAgentObservation, isKnownStaticAsset, isRegistryIconPath, liveNodeRecords, parseNodeRecords, registryApps, staticAssetContentType } from "../server/server.js";
 import { IdentityStore } from "../server/auth.js";
 import { PortalStore } from "../server/store.js";
 import { validatePublicUrl } from "../server/widgets.js";
@@ -49,6 +49,23 @@ test("uses the wall-clock agent observation timestamp for node freshness", () =>
   expect(isFreshAgentObservation({ observedAt: 1234, observedAtIso: new Date(now - 10_000).toISOString() }, now)).toBe(true);
   expect(isFreshAgentObservation({ observedAt: 1234, observedAtIso: new Date(now - 31_000).toISOString() }, now)).toBe(false);
   expect(isFreshAgentObservation({ observedAt: 1234, observedAtIso: "invalid" }, now)).toBe(false);
+});
+
+test("shows fresh enrolled workers that are not etcd members", () => {
+  const now = Date.now();
+  const resources = new Map([
+    ["192.168.2.201", { hostname: "node1", address: "192.168.2.201", role: "master", observedAtIso: new Date(now).toISOString() }],
+    ["192.168.2.11", { hostname: "main-node", address: "192.168.2.11", role: "slave", observedAtIso: new Date(now).toISOString() }],
+  ]);
+  const nodes = liveNodeRecords(["192.168.2.201"], resources, ["http://192.168.2.201:2379"]);
+
+  expect(nodes).toHaveLength(2);
+  expect(nodes.find((node) => node.hostname === "main-node")).toMatchObject({
+    endpoint: "192.168.2.11",
+    role: "slave",
+    state: "available",
+    source: "fresh HaNix agent report",
+  });
 });
 
 test("serves the Portal SVG icon with its image MIME type", () => {
